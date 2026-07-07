@@ -1,0 +1,2767 @@
+---
+title: "BLAST_Analyses_MOLA"
+output: html_notebook
+---
+
+```{r}
+library(dplyr)
+library(stringr)
+blast_data <- read.csv("/Users/ciriello.a/blast_data_updated.csv")
+
+blast_data <- blast_data %>%
+  filter(group == "ASD" | group == "TD")
+
+ASD_data_online <- read.csv("/Volumes/data/projects/blast/demographic_data/online_demo_all.csv")
+
+
+merged_df <- blast_data %>%
+  left_join(ASD_data_online %>% dplyr::select(part_id, gender),
+            by = c("ID" = "part_id"))
+
+clean_data <- merged_df %>%
+  filter(!is.na(group),
+         !is.na(scaled_rt_slope),
+         !is.na(gender),
+         !is.na(Age))
+
+clean_data <- clean_data %>% 
+  filter(!is.na(Age) & 
+         Age != "" & 
+         str_trim(Age) != "")
+
+write.csv(clean_data, "rsr_sl_blast.csv", row.names = FALSE)
+
+
+```
+
+##Using MatchIT to create three groups (ASD-LI, ASD-NLI, NT)
+```{r}
+
+
+library(MatchIt)
+library(dplyr)
+
+# Load and clean data
+data <- read.csv("blast_all.csv", stringsAsFactors = FALSE)
+
+# Clean numeric variables
+clean_numeric <- function(x) {
+  x[x == "NA" | x == "" | is.null(x)] <- NA
+  as.numeric(as.character(x))
+}
+
+data$rsr1_std <- clean_numeric(data$rsr1_std)
+data$kbit_std <- clean_numeric(data$kbit_std)
+data$age_numeric <- clean_numeric(data$age_numeric)
+data$scq_total <- clean_numeric(data$scq_total)
+data$group <- as.factor(data$group)
+
+cat("=== THREE-GROUP MATCHING ANALYSIS ===\n\n")
+
+# STEP 1: Filter data for participants with complete language measures
+complete_language_data <- data %>%
+  filter(!is.na(rsr1_std) & !is.na(kbit_std) & !is.na(age_numeric))
+
+cat("STEP 1: Data Filtering\n")
+cat("======================\n")
+cat("Original dataset:", nrow(data), "participants\n")
+cat("With complete language data (RSR1 + KBIT + Age):", nrow(complete_language_data), "\n")
+print(table(complete_language_data$group))
+cat("\n")
+
+# STEP 2: Match ASD to TD on language skills to identify ASD-NLI
+cat("STEP 2: Matching ASD to TD on Language Skills\n")
+cat("=============================================\n")
+
+# Create matching dataset for language matching
+language_matching_data <- complete_language_data
+
+# CRITICAL FIX: Ensure group is properly coded as factor
+language_matching_data$group <- factor(language_matching_data$group, levels = c("TD", "ASD"))
+
+# Check group distribution
+cat("Language matching group distribution:\n")
+print(table(language_matching_data$group))
+
+# Verify we have both groups
+if(length(unique(language_matching_data$group)) < 2) {
+  stop("Need both ASD and TD groups for language matching")
+}
+
+# Perform language-based matching with error handling
+set.seed(1234)
+tryCatch({
+  language_match <- matchit(group ~ rsr1_std + kbit_std + age_numeric,
+                           data = language_matching_data,
+                           method = "nearest",
+                           distance = "glm",
+                           ratio = 1)
+  
+  print(summary(language_match))
+  
+  # Get matched participants
+  language_matched_data <- match.data(language_match)
+  
+  # Identify ASD-NLI (ASD participants who matched to TD on language)
+  asd_nli_ids <- language_matched_data$ID[language_matched_data$group == "ASD"]
+  asd_nli <- data[data$ID %in% asd_nli_ids, ]
+  
+  # Identify matched TD participants  
+  td_matched_ids <- language_matched_data$ID[language_matched_data$group == "TD"]
+  td_matched <- data[data$ID %in% td_matched_ids, ]
+  
+  cat("Language matching results:\n")
+  cat("ASD-NLI (non-language impaired):", nrow(asd_nli), "\n")
+  cat("TD (matched):", nrow(td_matched), "\n\n")
+  
+}, error = function(e) {
+  cat("Language matching failed:", e$message, "\n")
+  cat("Trying alternative matching method...\n")
+  
+  # Try subclassification as fallback
+  language_match <- matchit(group ~ rsr1_std + kbit_std + age_numeric,
+                           data = language_matching_data,
+                           method = "subclass",
+                           subclass = 5)
+  
+  print(summary(language_match))
+  
+  # Get matched participants
+  language_matched_data <- match.data(language_match)
+  
+  # Identify groups
+  asd_nli_ids <- language_matched_data$ID[language_matched_data$group == "ASD"]
+  asd_nli <- data[data$ID %in% asd_nli_ids, ]
+  
+  td_matched_ids <- language_matched_data$ID[language_matched_data$group == "TD"]
+  td_matched <- data[data$ID %in% td_matched_ids, ]
+  
+  cat("Alternative matching results:\n")
+  cat("ASD-NLI (non-language impaired):", nrow(asd_nli), "\n")
+  cat("TD (matched):", nrow(td_matched), "\n\n")
+})
+
+# STEP 3: Identify ASD-LI and match ASD groups on SCQ
+cat("STEP 3: Creating ASD-LI Group and SCQ Matching\n")
+cat("==============================================\n")
+
+# Get remaining ASD participants (those not matched on language = language impaired)
+asd_li_candidates <- data %>%
+  filter(group == "ASD" & !(ID %in% asd_nli_ids) & !is.na(scq_total))
+
+cat("ASD participants not matched on language (ASD-LI candidates):", nrow(asd_li_candidates), "\n")
+
+# Check if both ASD groups have SCQ data for matching
+asd_nli_with_scq <- asd_nli %>% 
+  filter(!is.na(scq_total))
+
+cat("ASD-NLI with SCQ data:", nrow(asd_nli_with_scq), "\n")
+cat("ASD-LI candidates with SCQ data:", nrow(asd_li_candidates), "\n")
+
+# Match ASD groups on SCQ if both have sufficient data
+if(nrow(asd_nli_with_scq) >= 2 & nrow(asd_li_candidates) >= 2) {
+  
+  # Ensure both datasets have the same columns before combining
+  common_cols <- intersect(names(asd_nli_with_scq), names(asd_li_candidates))
+  
+  # Create dataset for SCQ matching between ASD groups
+  asd_scq_data <- rbind(
+    asd_nli_with_scq[, common_cols] %>% mutate(temp_group = "ASD-NLI"),
+    asd_li_candidates[, common_cols] %>% mutate(temp_group = "ASD-LI")
+  )
+  
+  # CRITICAL FIX: Convert temp_group to factor with proper levels
+  asd_scq_data$temp_group <- factor(asd_scq_data$temp_group, levels = c("ASD-NLI", "ASD-LI"))
+  
+  # Verify we have both groups
+  cat("SCQ matching group distribution:\n")
+  print(table(asd_scq_data$temp_group))
+  
+  # Check if both groups are present
+  if(length(unique(asd_scq_data$temp_group)) == 2) {
+    
+    # Match on SCQ with error handling
+    set.seed(1234)
+    tryCatch({
+      scq_match <- matchit(temp_group ~ scq_total,
+                          data = asd_scq_data,
+                          method = "nearest",
+                          distance = "glm",
+                          ratio = 1)
+      
+      cat("\nSCQ Matching between ASD groups:\n")
+      print(summary(scq_match))
+      
+      # Get SCQ-matched participants
+      scq_matched_data <- match.data(scq_match)
+      
+      # Final ASD groups after SCQ matching
+      final_asd_nli_ids <- scq_matched_data$ID[scq_matched_data$temp_group == "ASD-NLI"]
+      final_asd_li_ids <- scq_matched_data$ID[scq_matched_data$temp_group == "ASD-LI"]
+      
+      # Create final ASD groups from original data
+      final_asd_nli <- data[data$ID %in% final_asd_nli_ids, ]
+      final_asd_li <- data[data$ID %in% final_asd_li_ids, ]
+      
+      cat("SCQ matching successful!\n")
+      
+    }, error = function(e) {
+      cat("SCQ matching failed:", e$message, "\n")
+      cat("Using all available participants without SCQ matching.\n")
+      
+      # Fall back to using all participants
+      final_asd_nli <<- data[data$ID %in% asd_nli_with_scq$ID, ]
+      final_asd_li <<- asd_li_candidates
+    })
+    
+  } else {
+    cat("Only one ASD group available for SCQ matching. Skipping SCQ matching.\n")
+    final_asd_nli <- data[data$ID %in% asd_nli_with_scq$ID, ]
+    final_asd_li <- asd_li_candidates
+  }
+  
+} else {
+  cat("Insufficient SCQ data for matching. Using all available ASD-LI participants.\n")
+  
+  # Use all ASD-LI candidates without SCQ matching
+  final_asd_li <- asd_li_candidates
+  
+  # Keep original ASD-NLI group  
+  final_asd_nli <- data[data$ID %in% asd_nli_ids, ]
+}
+
+cat("\nFinal ASD group sizes:\n")
+cat("ASD-NLI:", nrow(final_asd_nli), "\n")
+cat("ASD-LI:", nrow(final_asd_li), "\n\n")
+
+# STEP 4: Create final three-group dataset
+cat("STEP 4: Final Three-Group Dataset\n")
+cat("=================================\n")
+
+# Ensure all groups have the same column structure before combining
+# Get all original columns from the data
+all_columns <- names(data)
+
+# Make sure each group has all columns and the final_group column
+final_asd_nli_complete <- final_asd_nli[, c(all_columns)] %>%
+  mutate(final_group = "ASD-NLI")
+
+final_asd_li_complete <- final_asd_li[, c(all_columns)] %>%
+  mutate(final_group = "ASD-LI")
+
+td_matched_complete <- td_matched[, c(all_columns)] %>%
+  mutate(final_group = "TD")
+
+# Combine all final groups
+final_dataset <- rbind(
+  final_asd_nli_complete,
+  final_asd_li_complete,
+  td_matched_complete
+)
+
+# Summary statistics
+group_summary <- final_dataset %>%
+  group_by(final_group) %>%
+  summarise(
+    n = n(),
+    age_mean = round(mean(age_numeric, na.rm = TRUE), 2),
+    age_sd = round(sd(age_numeric, na.rm = TRUE), 2),
+    rsr1_mean = round(mean(rsr1_std, na.rm = TRUE), 2),
+    rsr1_sd = round(sd(rsr1_std, na.rm = TRUE), 2),
+    kbit_mean = round(mean(kbit_std, na.rm = TRUE), 2),
+    kbit_sd = round(sd(kbit_std, na.rm = TRUE), 2),
+    scq_mean = round(mean(scq_total, na.rm = TRUE), 2),
+    scq_sd = round(sd(scq_total, na.rm = TRUE), 2),
+    .groups = 'drop'
+  )
+
+print(group_summary)
+
+# STEP 5: Verify matching quality
+cat("\nSTEP 5: Matching Quality Verification\n")
+cat("====================================\n")
+
+# Test 1: ASD-NLI vs TD on language measures (should be non-significant)
+cat("Language matching quality (ASD-NLI vs TD):\n")
+asd_nli_rsr1 <- final_asd_nli$rsr1_std[!is.na(final_asd_nli$rsr1_std)]
+td_rsr1 <- td_matched$rsr1_std[!is.na(td_matched$rsr1_std)]
+asd_nli_kbit <- final_asd_nli$kbit_std[!is.na(final_asd_nli$kbit_std)]
+td_kbit <- td_matched$kbit_std[!is.na(td_matched$kbit_std)]
+
+if(length(asd_nli_rsr1) > 0 & length(td_rsr1) > 0) {
+  rsr1_test <- t.test(asd_nli_rsr1, td_rsr1)
+  cat("RSR1 ASD-NLI vs TD p-value:", round(rsr1_test$p.value, 4), "\n")
+}
+
+if(length(asd_nli_kbit) > 0 & length(td_kbit) > 0) {
+  kbit_test <- t.test(asd_nli_kbit, td_kbit)
+  cat("KBIT ASD-NLI vs TD p-value:", round(kbit_test$p.value, 4), "\n")
+}
+
+# Test 2: ASD-NLI vs ASD-LI on language measures (should be significant)
+cat("\nLanguage differences between ASD groups:\n")
+asd_li_rsr1 <- final_asd_li$rsr1_std[!is.na(final_asd_li$rsr1_std)]
+asd_li_kbit <- final_asd_li$kbit_std[!is.na(final_asd_li$kbit_std)]
+
+if(length(asd_nli_rsr1) > 0 & length(asd_li_rsr1) > 0) {
+  rsr1_asd_test <- t.test(asd_nli_rsr1, asd_li_rsr1)
+  cat("RSR1 ASD-NLI vs ASD-LI p-value:", round(rsr1_asd_test$p.value, 4), "\n")
+}
+
+if(length(asd_nli_kbit) > 0 & length(asd_li_kbit) > 0) {
+  kbit_asd_test <- t.test(asd_nli_kbit, asd_li_kbit)
+  cat("KBIT ASD-NLI vs ASD-LI p-value:", round(kbit_asd_test$p.value, 4), "\n")
+}
+
+# Test 3: ASD groups on SCQ (should be non-significant if matched)
+cat("\nSCQ matching quality between ASD groups:\n")
+asd_nli_scq <- final_asd_nli$scq_total[!is.na(final_asd_nli$scq_total)]
+asd_li_scq <- final_asd_li$scq_total[!is.na(final_asd_li$scq_total)]
+
+if(length(asd_nli_scq) > 0 & length(asd_li_scq) > 0) {
+  scq_test <- t.test(asd_nli_scq, asd_li_scq)
+  cat("SCQ ASD-NLI vs ASD-LI p-value:", round(scq_test$p.value, 4), "\n")
+}
+
+# Save results
+write.csv(final_dataset, "three_group_matched_dataset.csv", row.names = FALSE)
+write.csv(final_asd_nli, "asd_nli_final.csv", row.names = FALSE)
+write.csv(final_asd_li, "asd_li_final.csv", row.names = FALSE)
+write.csv(td_matched, "td_final.csv", row.names = FALSE)
+
+cat("\nFiles saved:\n")
+cat("- three_group_matched_dataset.csv (combined dataset)\n")
+cat("- asd_nli_final.csv (ASD non-language impaired)\n") 
+cat("- asd_li_final.csv (ASD language impaired)\n")
+cat("- td_final.csv (typically developing)\n")
+
+cat("\nFINAL SUMMARY:\n")
+cat("==============\n")
+cat("✓ TD: Matched to ASD-NLI on language abilities\n")
+cat("✓ ASD-NLI: Matched to TD on language, matched to ASD-LI on SCQ\n")
+cat("✓ ASD-LI: Language impaired, matched to ASD-NLI on SCQ\n")
+cat("✓ Groups are ready for analysis\n")
+
+```
+
+##Using MatchIT to create only two groups matched on rsr_std (ASD-NLI, NT)
+```{r}
+# Load required libraries
+library(MatchIt)
+library(dplyr)
+
+# Read the data
+data <- read.csv("blast_updated.csv", stringsAsFactors = FALSE)
+
+# Step 1: Remove participants with NAs in the four outcome columns
+data_clean <- data %>%
+  filter(!is.na(subj_corr) & 
+         !is.na(scaled_rt_slope) & 
+         !is.na(target) & 
+         !is.na(nontarget))
+
+cat("Original sample size:", nrow(data), "\n")
+cat("After removing NAs in outcome variables:", nrow(data_clean), "\n")
+cat("\nGroup distribution after filtering:\n")
+print(table(data_clean$group))
+
+# Step 2: Convert group to factor (TD as control, ASD as treatment)
+data_clean$group <- factor(data_clean$group, levels = c("TD", "ASD"))
+
+# Step 3: Filter for complete data on matching variables
+data_for_matching <- data_clean %>%
+  filter(!is.na(age_numeric) & !is.na(rsr1_std))
+
+cat("\nAfter requiring complete matching variables:\n")
+print(table(data_for_matching$group))
+
+# Step 4: Perform propensity score matching
+# Match ASD to TD on age_numeric and rsr1_std
+matched <- matchit(group ~ age_numeric + rsr1_std,
+                   data = data_for_matching,
+                   method = "nearest",
+                   distance = "glm",
+                   caliper = 0.2,
+                   ratio = 1)
+
+# Step 5: View matching summary
+cat("\n=== MATCHING SUMMARY ===\n")
+summary(matched)
+
+# Step 6: Extract the matched dataset
+matched_data <- match.data(matched)
+
+cat("\n=== FINAL MATCHED SAMPLE ===\n")
+cat("Total participants:", nrow(matched_data), "\n")
+print(table(matched_data$group))
+
+# Step 7: Check balance on matching variables
+cat("\n=== BALANCE CHECK ===\n")
+matched_data %>%
+  group_by(group) %>%
+  summarise(
+    n = n(),
+    mean_age = mean(age_numeric),
+    sd_age = sd(age_numeric),
+    mean_rsr1 = mean(rsr1_std),
+    sd_rsr1 = sd(rsr1_std)
+  ) %>%
+  print()
+
+# Step 8: Verify no NAs in outcome variables
+cat("\n=== VERIFICATION: No NAs in outcome variables ===\n")
+cat("subj_corr NAs:", sum(is.na(matched_data$subj_corr)), "\n")
+cat("scaled_rt_slope NAs:", sum(is.na(matched_data$scaled_rt_slope)), "\n")
+cat("target NAs:", sum(is.na(matched_data$target)), "\n")
+cat("nontarget NAs:", sum(is.na(matched_data$nontarget)), "\n")
+
+# Step 9: Save the matched dataset
+write.csv(matched_data, "matched_ASD_TD_final_kbit.csv", row.names = FALSE)
+cat("\nMatched dataset saved as 'matched_ASD_TD_final_kbit.csv'\n")
+
+# Optional: Create balance plots
+plot(matched, type = "jitter", interactive = FALSE)
+plot(summary(matched))
+
+```
+
+
+##Looking at 2AFC - combining all triplets
+```{r}
+
+# Load required libraries
+library(dplyr)
+library(ggplot2)
+library(readr)
+library(tidyr)
+
+# Read the data
+
+
+# Check the structure of the data
+print("Data structure:")
+str(data)
+
+# Check unique values in group column
+print("\nUnique values in group column:")
+print(unique(data$group))
+
+# Calculate means by group for key variables
+group_means <- blast_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_rt_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_rt_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    mean_rt = mean(mean_rt, na.rm = TRUE),
+    sd_rt = sd(mean_rt, na.rm = TRUE),
+    mean_hit_rate = mean(hit_rate, na.rm = TRUE),
+    sd_hit_rate = sd(hit_rate, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  ) 
+
+print("\nMean values by group:")
+print(group_means)
+
+# Perform t-tests for group comparisons
+print("\n=== T-TEST RESULTS ===")
+
+# Subject Correctness comparison
+print("\nSubject Correctness: Group Comparison")
+subj_corr_test <- t.test(subj_corr ~ group, data = data)
+print(subj_corr_test)
+
+# Mean RT comparison
+print("\nMean Reaction Time: Group Comparison")
+rt_test <- t.test(mean_rt ~ group, data = data)
+print(rt_test)
+
+# Hit Rate comparison
+print("\nHit Rate: Group Comparison")
+hit_rate_test <- t.test(hit_rate ~ diagnosis, data = mola_data_clean)
+print(hit_rate_test)
+
+# Create visualization for Subject Correctness
+plot_subj_corr <- ggplot(group_means, aes(x = group, y = mean_subj_corr, fill = group)) +
+  geom_col(width = 0.6, alpha = 0.8) +
+  geom_errorbar(aes(ymin = mean_subj_corr - se_subj_corr,
+                    ymax = mean_subj_corr + se_subj_corr),
+                width = 0.2, size = 1) +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3", "TD" = "#FCEBA0")) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", size = 1) +
+  labs(
+    title = "Subject Correctness by Group",
+    x = "Group",
+    y = "Mean Subject Correctness",
+    fill = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    panel.grid.minor = element_blank()
+  ) +
+  ylim(0, 1)
+print(plot_subj_corr)
+ggsave("subj_correctness_comparison.png", plot_subj_corr, width = 8, height = 6, dpi = 300)
+
+# Create visualization for Hit Rate
+plot_hit_rate <- ggplot(group_means, aes(x = group, y = mean_hit_rate, fill = group)) +
+  geom_col(width = 0.6, alpha = 0.8) +
+  geom_errorbar(aes(ymin = mean_hit_rate - se_hit_rate,
+                    ymax = mean_hit_rate + se_hit_rate),
+                width = 0.2, size = 1) +
+  scale_fill_manual(values = c("ASD" = "#FDB8B8", "TD" = "#9FDEE0")) +
+  labs(
+    title = "Hit Rate by Group",
+    x = "Group",
+    y = "Mean Hit Rate",
+    fill = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    panel.grid.minor = element_blank()
+  )
+
+print(plot_hit_rate)
+ggsave("hit_rate_comparison.png", plot_hit_rate, width = 8, height = 6, dpi = 300)
+
+# Create visualization for Mean RT
+plot_rt <- ggplot(group_means, aes(x = group, y = mean_rt, fill = group)) +
+  geom_col(width = 0.6, alpha = 0.8) +
+  geom_errorbar(aes(ymin = mean_rt - se_rt,
+                    ymax = mean_rt + se_rt),
+                width = 0.2, size = 1) +
+  scale_fill_manual(values = c("ASD" = "#FDB8B8", "TD" = "#9FDEE0")) +
+  labs(
+    title = "Mean Reaction Time by Group",
+    x = "Group",
+    y = "Mean Reaction Time (ms)",
+    fill = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    panel.grid.minor = element_blank()
+  )
+
+print(plot_rt)
+ggsave("reaction_time_comparison.png", plot_rt, width = 8, height = 6, dpi = 300)
+
+# Summary statistics table
+summary_table <- data %>%
+  group_by(group) %>%
+  summarise(
+    N = n(),
+    Age_Mean = mean(age_numeric, na.rm = TRUE),
+    Age_SD = sd(age_numeric, na.rm = TRUE),
+    SubjCorr_Mean = mean(subj_corr, na.rm = TRUE),
+    SubjCorr_SD = sd(subj_corr, na.rm = TRUE),
+    HitRate_Mean = mean(hit_rate, na.rm = TRUE),
+    HitRate_SD = sd(hit_rate, na.rm = TRUE),
+    RT_Mean = mean(mean_rt, na.rm = TRUE),
+    RT_SD = sd(mean_rt, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+print("\nSummary Statistics Table:")
+print(summary_table)
+
+mean_age <- mean(data$age_numeric)
+sd_age <- sd(data$age_numeric)
+print(mean_age)
+print(sd_age)
+library(dplyr)
+library(broom)
+
+# Test for each group if accuracy differs from chance (0.5)
+adult_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_acc = mean(subj_corr, na.rm = TRUE),
+    sd_acc = sd(subj_corr, na.rm = TRUE),
+    n = sum(!is.na(subj_corr)),
+    t_statistic = (mean_acc - 0.5) / (sd_acc / sqrt(n)),  # Changed: subtract 0.5
+    df = n - 1,
+    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE),
+    sig = ifelse(p_value < 0.05, "***", "ns")
+  )
+
+adult_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    n = sum(!is.na(scaled_rt_slope)),
+    t_statistic = mean(scaled_rt_slope, na.rm = TRUE) / (sd(scaled_rt_slope, na.rm = TRUE) / sqrt(n)),
+    df = n - 1,
+    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE)
+  )
+
+```
+
+
+##Scaled RT slope - 2 groups
+```{r}
+
+# Load required libraries
+library(dplyr)
+library(ggplot2)
+library(readr)
+library(tidyr)
+
+
+# Calculate means by group for scaled RT slope
+slope_means <- data %>%
+  group_by(group) %>%
+  summarise(
+    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    n = n(),
+    se_slope = sd_slope / sqrt(n),
+    .groups = "drop"
+  )
+
+print("Mean Scaled RT Slope by Group:")
+print(slope_means)
+
+# Perform statistical tests
+# Independent samples t-test
+print("\nIndependent samples t-test:")
+ttest_result <- t.test(scaled_rt_slope ~ group, data = data)
+print(ttest_result)
+
+# First, check the unique values in key columns to ensure correct filtering
+print("\nUnique values in group column:")
+print(unique(data$group))
+
+# Check sample sizes for each group
+print("\nSample sizes for each group:")
+sample_sizes <- data %>%
+  group_by(group) %>%
+  summarise(n = n(), .groups = "drop")
+print(sample_sizes)
+
+# Get the actual unique values from the data
+group_vals <- unique(data$group)
+
+# Use the actual values from your data
+asd_group <- group_vals[grep("ASD", group_vals, ignore.case = TRUE)][1]
+td_group <- group_vals[!grepl("ASD", group_vals, ignore.case = TRUE)][1]
+
+print(paste("\nUsing ASD group:", asd_group))
+print(paste("Using TD group:", td_group))
+
+# Extract data for each group
+asd_slopes <- data %>% filter(group == asd_group) %>% pull(scaled_rt_slope)
+td_slopes <- data %>% filter(group == td_group) %>% pull(scaled_rt_slope)
+
+# Additional statistics
+print("\nDescriptive statistics:")
+print(paste("ASD mean:", round(mean(asd_slopes, na.rm = TRUE), 3)))
+print(paste("ASD SD:", round(sd(asd_slopes, na.rm = TRUE), 3)))
+print(paste("TD mean:", round(mean(td_slopes, na.rm = TRUE), 3)))
+print(paste("TD SD:", round(sd(td_slopes, na.rm = TRUE), 3)))
+
+# Effect size (Cohen's d)
+cohens_d <- (mean(asd_slopes, na.rm = TRUE) - mean(td_slopes, na.rm = TRUE)) / 
+            sqrt((var(asd_slopes, na.rm = TRUE) + var(td_slopes, na.rm = TRUE)) / 2)
+print(paste("\nCohen's d effect size:", round(cohens_d, 3)))
+
+# Create the plot matching your style
+slope_plot <- ggplot(slope_means, aes(x = group, y = mean_slope, fill = group)) +
+  geom_col(width = 0.6, alpha = 0.8) +
+  geom_errorbar(aes(ymin = mean_slope - se_slope,
+                    ymax = mean_slope + se_slope),
+                width = 0.2, size = 1) +
+  scale_fill_manual(values = c("ASD" = "#FDB8B8",
+                                "TD" = "#9FDEE0")) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black", size = 1) +
+  labs(
+    title = "",
+    x = "Group",
+    y = "Scaled RT Slope",
+    fill = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    panel.grid.minor = element_blank()
+  )
+
+print(slope_plot)
+
+# Save the plot
+ggsave("scaled_rt_slope_comparison.png", slope_plot, width = 8, height = 6, dpi = 300)
+
+# Create boxplot for distribution
+
+# Create boxplot matching the reference image
+# Create boxplot matching the reference image
+# Create bar plot with outlines
+slope_barplot <- ggplot(data, aes(x = group, y = scaled_rt_slope, fill = group)) +
+  stat_summary(fun = mean, geom = "bar", width = 0.6, alpha = 0.8, 
+               color = "black", linewidth = 0.5) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "gray50") +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3",
+                                "TD" = "#FCEBA0")) +
+  scale_x_discrete(labels = c("ASD" = "ASD", "TD" = "NT")) +
+  scale_y_continuous(limits = c(-0.025, 0.025)) +
+  labs(
+    title = "ASD and NT Children",
+    x = "",
+    y = "Scaled Reaction Time Slope"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 10, color = "black"),
+    axis.title.y = element_text(size = 11, color = "black"),
+    axis.line = element_line(color = "black", linewidth = 0.5),
+    legend.position = "none",
+    panel.grid = element_blank()
+  )
+
+print(slope_barplot)
+
+library(dplyr)
+library(broom)
+
+# Test for each group and get tidy output
+data %>%
+  group_by(group) %>%
+  summarise(
+    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    n = sum(!is.na(scaled_rt_slope)),
+    t_statistic = mean(scaled_rt_slope, na.rm = TRUE) / (sd(scaled_rt_slope, na.rm = TRUE) / sqrt(n)),
+    df = n - 1,
+    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE)
+  )
+
+
+
+
+```
+### Scaled RT slope - 3 groups
+```{r}
+# Load required libraries
+library(dplyr)
+library(ggplot2)
+library(readr)
+library(tidyr)
+
+# Read the data
+data <- read_csv("three_group_matched_dataset.csv")
+
+# Use final_group column which has the three groups
+data <- data %>%
+  rename(analysis_group = final_group)
+
+# Clean data: remove rows with NA in scaled_rt_slope or analysis_group
+# AND remove non-numeric values in scaled_rt_slope
+data_clean <- data %>%
+  filter(!is.na(analysis_group)) %>%
+  mutate(scaled_rt_slope = as.numeric(scaled_rt_slope)) %>%
+  filter(!is.na(scaled_rt_slope))
+
+# Calculate means by group for scaled RT slopes
+slope_means <- data_clean %>%
+  group_by(analysis_group) %>%
+  summarise(
+    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    n = n(),
+    se_slope = sd_slope / sqrt(n),
+    .groups = "drop"
+  )
+
+print("Mean Scaled RT Slope by Group:")
+print(slope_means)
+
+# Check the unique values in group column
+print("\nUnique values in analysis_group column:")
+print(unique(data$analysis_group))
+
+# Check sample sizes for each group
+print("\nSample sizes for each group:")
+sample_sizes <- data %>%
+  group_by(analysis_group) %>%
+  summarise(n = n(), .groups = "drop")
+print(sample_sizes)
+
+# Perform one-way ANOVA
+print("\n=== ONE-WAY ANOVA ===")
+anova_result <- aov(scaled_rt_slope ~ analysis_group, data = data_clean)
+print(summary(anova_result))
+
+# Post-hoc pairwise comparisons (Tukey HSD)
+print("\n=== TUKEY HSD POST-HOC TESTS ===")
+tukey_result <- TukeyHSD(anova_result)
+print(tukey_result)
+
+# Alternative: Pairwise t-tests with Bonferroni correction
+print("\n=== PAIRWISE T-TESTS (Bonferroni correction) ===")
+pairwise_result <- pairwise.t.test(data_clean$scaled_rt_slope, 
+                                     data_clean$analysis_group, 
+                                     p.adjust.method = "bonferroni")
+print(pairwise_result)
+
+# Extract data for each group
+asd_nli_slopes <- data_clean %>% 
+  filter(analysis_group == "ASD-NLI") %>% 
+  pull(scaled_rt_slope)
+
+asd_li_slopes <- data_clean %>% 
+  filter(analysis_group == "ASD-LI") %>% 
+  pull(scaled_rt_slope)
+
+td_slopes <- data_clean %>% 
+  filter(analysis_group == "TD") %>% 
+  pull(scaled_rt_slope)
+
+# Descriptive statistics
+print("\n=== DESCRIPTIVE STATISTICS ===")
+print(paste("ASD-NLI: n =", length(asd_nli_slopes), 
+            ", mean =", round(mean(asd_nli_slopes, na.rm = TRUE), 3),
+            ", SD =", round(sd(asd_nli_slopes, na.rm = TRUE), 3)))
+
+print(paste("ASD-LI: n =", length(asd_li_slopes), 
+            ", mean =", round(mean(asd_li_slopes, na.rm = TRUE), 3),
+            ", SD =", round(sd(asd_li_slopes, na.rm = TRUE), 3)))
+
+print(paste("TD: n =", length(td_slopes), 
+            ", mean =", round(mean(td_slopes, na.rm = TRUE), 3),
+            ", SD =", round(sd(td_slopes, na.rm = TRUE), 3)))
+
+# Effect sizes (Cohen's d for pairwise comparisons)
+print("\n=== EFFECT SIZES (Cohen's d) ===")
+
+# ASD-NLI vs TD
+cohens_d_nli_td <- (mean(asd_nli_slopes, na.rm = TRUE) - mean(td_slopes, na.rm = TRUE)) /
+  sqrt((var(asd_nli_slopes, na.rm = TRUE) + var(td_slopes, na.rm = TRUE)) / 2)
+print(paste("ASD-NLI vs TD: d =", round(cohens_d_nli_td, 3)))
+
+# ASD-LI vs TD
+cohens_d_li_td <- (mean(asd_li_slopes, na.rm = TRUE) - mean(td_slopes, na.rm = TRUE)) /
+  sqrt((var(asd_li_slopes, na.rm = TRUE) + var(td_slopes, na.rm = TRUE)) / 2)
+print(paste("ASD-LI vs TD: d =", round(cohens_d_li_td, 3)))
+
+# ASD-NLI vs ASD-LI
+cohens_d_nli_li <- (mean(asd_nli_slopes, na.rm = TRUE) - mean(asd_li_slopes, na.rm = TRUE)) /
+  sqrt((var(asd_nli_slopes, na.rm = TRUE) + var(asd_li_slopes, na.rm = TRUE)) / 2)
+print(paste("ASD-NLI vs ASD-LI: d =", round(cohens_d_nli_li, 3)))
+
+# Create bar plot with three groups
+slope_barplot <- ggplot(data_clean, aes(x = analysis_group, y = scaled_rt_slope, fill = analysis_group)) +
+  stat_summary(fun = mean, geom = "bar", width = 0.6, alpha = 0.8,
+               color = "black", linewidth = 0.5) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  geom_jitter(width = 0.15, alpha = 0.4, size = 1.5, color = "gray40") +
+  scale_fill_manual(values = c("ASD-NLI" = "#CAB7E3",
+                                "ASD-LI" = "#FFB6C1",
+                                "TD" = "#FCEBA0")) +
+  scale_x_discrete(labels = c("ASD-LI" = "ASD-LI", 
+                              "ASD-NLI" = "ASD-NLI",
+                              "TD" = "TD")) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 0.5) +
+  labs(
+    title = "Scaled RT Slope by Group",
+    x = "",
+    y = "Scaled Reaction Time Slope"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 10, color = "black"),
+    axis.title.y = element_text(size = 11, color = "black"),
+    axis.line = element_line(color = "black", linewidth = 0.5),
+    legend.position = "none",
+    panel.grid = element_blank()
+  )
+
+print(slope_barplot)
+
+# Save the plot
+ggsave("three_group_scaled_rt_slope.png", slope_barplot, 
+       width = 10, height = 6, dpi = 300)
+
+# Create a boxplot alternative
+boxplot_version <- ggplot(data_clean, aes(x = analysis_group, y = scaled_rt_slope, fill = analysis_group)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA, color = "black", linewidth = 0.5) +
+  geom_jitter(width = 0.15, alpha = 0.4, size = 1.5, color = "gray40") +
+  scale_fill_manual(values = c("ASD-NLI" = "#CAB7E3",
+                                "ASD-LI" = "#FFB6C1",
+                                "TD" = "#FCEBA0")) +
+  scale_x_discrete(labels = c("ASD-LI" = "ASD-LI", 
+                              "ASD-NLI" = "ASD-NLI",
+                              "TD" = "TD")) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 0.5) +
+  labs(
+    title = "Scaled RT Slope Distribution by Group",
+    x = "",
+    y = "Scaled Reaction Time Slope"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 10, color = "black"),
+    axis.title.y = element_text(size = 11, color = "black"),
+    axis.line = element_line(color = "black", linewidth = 0.5),
+    legend.position = "none",
+    panel.grid = element_blank()
+  )
+
+print(boxplot_version)
+
+# Save boxplot
+ggsave("three_group_boxplot.png", boxplot_version, 
+       width = 10, height = 6, dpi = 300)
+
+print("\n=== ANALYSIS COMPLETE ===")
+print("Plots saved as 'three_group_scaled_rt_slope.png' and 'three_group_boxplot.png'")
+```
+## Scaled rt slope, rsr std correlation - 3 groups
+```{r}
+# Load required libraries
+library(dplyr)
+library(ggplot2)
+library(readr)
+library(tidyr)
+
+# Read the data
+data <- read_csv("three_group_matched_dataset.csv")
+
+# Use final_group column which has the three groups
+data <- data %>%
+  rename(analysis_group = final_group)
+
+# Clean data: remove rows with NA in key variables
+data_clean <- data %>%
+  filter(!is.na(analysis_group)) %>%
+  mutate(
+    scaled_rt_slope = as.numeric(scaled_rt_slope),
+    rsr1_std = as.numeric(rsr1_std)
+  ) %>%
+  filter(!is.na(scaled_rt_slope), !is.na(rsr1_std))
+
+print("=== SAMPLE SIZES FOR CORRELATION ANALYSIS ===")
+sample_sizes <- data_clean %>%
+  group_by(analysis_group) %>%
+  summarise(n = n(), .groups = "drop")
+print(sample_sizes)
+
+# Overall correlation (across all groups)
+print("\n=== OVERALL CORRELATION (All Groups Combined) ===")
+overall_cor <- cor.test(data_clean$rsr1_std, data_clean$scaled_rt_slope)
+print(overall_cor)
+print(paste("Correlation r =", round(overall_cor$estimate, 3)))
+print(paste("p-value =", round(overall_cor$p.value, 4)))
+
+# Correlations by group
+print("\n=== CORRELATIONS BY GROUP ===")
+
+groups <- unique(data_clean$analysis_group)
+
+for (group in groups) {
+  group_data <- data_clean %>% filter(analysis_group == group)
+  
+  if (nrow(group_data) > 2) {  # Need at least 3 observations for correlation
+    cor_result <- cor.test(group_data$rsr1_std, group_data$scaled_rt_slope)
+    
+    print(paste("\n", group, ":"))
+    print(paste("  n =", nrow(group_data)))
+    print(paste("  r =", round(cor_result$estimate, 3)))
+    print(paste("  p-value =", round(cor_result$p.value, 4)))
+    print(paste("  95% CI: [", round(cor_result$conf.int[1], 3), ",", 
+                round(cor_result$conf.int[2], 3), "]"))
+  } else {
+    print(paste("\n", group, ": Insufficient data (n =", nrow(group_data), ")"))
+  }
+}
+
+# Descriptive statistics
+print("\n=== DESCRIPTIVE STATISTICS ===")
+desc_stats <- data_clean %>%
+  group_by(analysis_group) %>%
+  summarise(
+    n = n(),
+    rsr_mean = mean(rsr1_std, na.rm = TRUE),
+    rsr_sd = sd(rsr1_std, na.rm = TRUE),
+    slope_mean = mean(scaled_rt_slope, na.rm = TRUE),
+    slope_sd = sd(scaled_rt_slope, na.rm = TRUE),
+    .groups = "drop"
+  )
+print(desc_stats)
+
+# Create scatter plot with regression lines by group
+scatter_plot <- ggplot(data_clean, aes(x = rsr1_std, y = scaled_rt_slope, color = analysis_group)) +
+  geom_point(size = 2.5, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.2, linewidth = 1) +
+  scale_color_manual(values = c("ASD-NLI" = "#CAB7E3",
+                                 "ASD-LI" = "#FFB6C1",
+                                 "TD" = "#FCEBA0"),
+                     name = "Group") +
+  labs(
+    title = "Correlation between RSR Standard Score and Scaled RT Slope",
+    x = "RSR Standard Score",
+    y = "Scaled RT Slope"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 13, face = "bold"),
+    axis.text = element_text(size = 10, color = "black"),
+    axis.title = element_text(size = 11, color = "black"),
+    legend.position = "right",
+    legend.title = element_text(size = 11, face = "bold"),
+    legend.text = element_text(size = 10),
+    panel.grid.major = element_line(color = "grey90", linewidth = 0.3)
+  )
+
+print(scatter_plot)
+
+# Save the plot
+ggsave("correlation_rsr_slope_by_group.png", scatter_plot, 
+       width = 10, height = 6, dpi = 300)
+
+# Create faceted plot (separate panel for each group)
+facet_plot <- ggplot(data_clean, aes(x = rsr1_std, y = scaled_rt_slope)) +
+  geom_point(aes(color = analysis_group), size = 2.5, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, color = "black", alpha = 0.2, linewidth = 1) +
+  scale_color_manual(values = c("ASD-NLI" = "#CAB7E3",
+                                 "ASD-LI" = "#FFB6C1",
+                                 "TD" = "#FCEBA0")) +
+  facet_wrap(~ analysis_group, scales = "free") +
+  labs(
+    title = "Correlation between RSR Standard Score and Scaled RT Slope by Group",
+    x = "RSR Standard Score",
+    y = "Scaled RT Slope"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 13, face = "bold"),
+    axis.text = element_text(size = 9, color = "black"),
+    axis.title = element_text(size = 11, color = "black"),
+    legend.position = "none",
+    strip.background = element_rect(fill = "grey90", color = "black"),
+    strip.text = element_text(size = 11, face = "bold"),
+    panel.grid.major = element_line(color = "grey90", linewidth = 0.3)
+  )
+
+print(facet_plot)
+
+# Save faceted plot
+ggsave("correlation_rsr_slope_faceted.png", facet_plot, 
+       width = 12, height = 4, dpi = 300)
+
+# Test if correlations differ between groups using Fisher's Z transformation
+print("\n=== TESTING DIFFERENCE BETWEEN CORRELATIONS ===")
+
+# Function to compare two correlations
+compare_correlations <- function(r1, n1, r2, n2) {
+  # Fisher's Z transformation
+  z1 <- 0.5 * log((1 + r1) / (1 - r1))
+  z2 <- 0.5 * log((1 + r2) / (1 - r2))
+  
+  # Standard error of difference
+  se_diff <- sqrt(1/(n1 - 3) + 1/(n2 - 3))
+  
+  # Z statistic
+  z_stat <- (z1 - z2) / se_diff
+  
+  # Two-tailed p-value
+  p_value <- 2 * pnorm(-abs(z_stat))
+  
+  return(list(z_stat = z_stat, p_value = p_value))
+}
+
+# Get correlations for each group
+group_cors <- list()
+for (group in groups) {
+  group_data <- data_clean %>% filter(analysis_group == group)
+  if (nrow(group_data) > 2) {
+    cor_result <- cor.test(group_data$rsr1_std, group_data$scaled_rt_slope)
+    group_cors[[group]] <- list(r = cor_result$estimate, n = nrow(group_data))
+  }
+}
+
+# Compare pairs of groups
+if (length(group_cors) >= 2) {
+  group_names <- names(group_cors)
+  for (i in 1:(length(group_names) - 1)) {
+    for (j in (i + 1):length(group_names)) {
+      g1 <- group_names[i]
+      g2 <- group_names[j]
+      
+      comparison <- compare_correlations(
+        group_cors[[g1]]$r, group_cors[[g1]]$n,
+        group_cors[[g2]]$r, group_cors[[g2]]$n
+      )
+      
+      print(paste("\nComparing", g1, "vs", g2, ":"))
+      print(paste("  Z =", round(comparison$z_stat, 3)))
+      print(paste("  p-value =", round(comparison$p_value, 4)))
+    }
+  }
+}
+
+print("\n=== ANALYSIS COMPLETE ===")
+print("Plots saved as 'correlation_rsr_slope_by_group.png' and 'correlation_rsr_slope_faceted.png'")
+```
+
+
+
+##2AFC results across the two groups but separating out triplets
+```{r}
+# Load required libraries
+library(dplyr)
+library(ggplot2)
+library(readr)
+library(tidyr)
+
+# Read the data
+data <- read_csv("matched_ASD_TD_final.csv")
+
+# Reshape data to long format for triplet types
+triplet_long <- data %>%
+  select(ID, group, target, nontarget) %>%
+  pivot_longer(
+    cols = c(target, nontarget),
+    names_to = "triplet_type",
+    values_to = "accuracy"
+  ) %>%
+  filter(!is.na(accuracy))
+
+# Calculate means by group and triplet type
+triplet_means <- adult_long %>%
+  group_by(group, trial_type) %>%
+  summarise(
+    mean_accuracy = mean(accuracy, na.rm = TRUE),
+    sd_accuracy = sd(accuracy, na.rm = TRUE),
+    n = n(),
+    se_accuracy = sd_accuracy / sqrt(n),
+    .groups = "drop"
+  )
+
+print("Mean Accuracy by Group and Triplet Type:")
+print(triplet_means)
+
+# Perform statistical tests
+# Two-way ANOVA
+anova_result <- aov(accuracy ~ group * triplet_type, data = blast_long)
+print("Two-way ANOVA results:")
+print(summary(anova_result))
+
+# First, check the unique values in key columns to ensure correct filtering
+print("Unique values in group column:")
+print(unique(data$group))
+print("Unique values in triplet_type column:")
+print(unique(triplet_long$triplet_type))
+
+# Check sample sizes for each combination
+print("\nSample sizes for each combination:")
+sample_sizes <- triplet_long %>%
+  group_by(group, triplet_type) %>%
+  summarise(n = n(), .groups = "drop")
+print(sample_sizes)
+
+# Post-hoc t-tests for specific comparisons (only if sufficient data)
+print("\nPost-hoc t-tests:")
+
+# Get the actual unique values from the data
+group_vals <- unique(data$group)
+triplet_vals <- unique(triplet_long$triplet_type)
+
+# Use the actual values from your data
+asd_group <- group_vals[grep("ASD", group_vals, ignore.case = TRUE)][1]
+td_group <- group_vals[!grepl("ASD", group_vals, ignore.case = TRUE)][1]
+target_val <- "target"
+nontarget_val <- "nontarget"
+
+print(paste("Using ASD group:", asd_group))
+print(paste("Using TD group:", td_group))
+print(paste("Using Target value:", target_val))
+print(paste("Using Nontarget value:", nontarget_val))
+
+# ASD: Target vs Nontarget (use paired t-test since same participants)
+asd_wide <- data %>%
+  filter(group == asd_group) %>%
+  select(ID, target, nontarget)
+
+if(ncol(asd_wide) >= 3) {  # Check if we have both conditions
+  asd_comparison <- t.test(asd_wide[[target_val]], asd_wide[[nontarget_val]], paired = TRUE)
+  print("ASD: Target vs Nontarget (paired t-test)")
+  print(asd_comparison)
+} else {
+  print("Insufficient data for ASD within-group comparison")
+}
+
+# TD: Target vs Nontarget (use paired t-test since same participants)
+td_wide <- data %>%
+  filter(group == td_group) %>%
+  select(ID, target, nontarget)
+
+if(ncol(td_wide) >= 3) {  # Check if we have both conditions
+  td_comparison <- t.test(td_wide[[target_val]], td_wide[[nontarget_val]], paired = TRUE)
+  print("TD: Target vs Nontarget (paired t-test)")
+  print(td_comparison)
+} else {
+  print("Insufficient data for TD within-group comparison")
+}
+
+# Between groups comparisons
+target_data <- triplet_long %>% filter(triplet_type == target_val)
+nontarget_data <- triplet_long %>% filter(triplet_type == nontarget_val)
+
+if(nrow(target_data) > 0) {
+  asd_target <- target_data %>% filter(group == asd_group) %>% pull(accuracy)
+  td_target <- target_data %>% filter(group == td_group) %>% pull(accuracy)
+  
+  if(length(asd_target) > 0 & length(td_target) > 0) {
+    target_comparison <- t.test(asd_target, td_target)
+    print("Target Triplets: ASD vs TD")
+    print(target_comparison)
+  }
+}
+
+if(nrow(nontarget_data) > 0) {
+  asd_nontarget <- nontarget_data %>% filter(group == asd_group) %>% pull(accuracy)
+  td_nontarget <- nontarget_data %>% filter(group == td_group) %>% pull(accuracy)
+  
+  if(length(asd_nontarget) > 0 & length(td_nontarget) > 0) {
+    nontarget_comparison <- t.test(asd_nontarget, td_nontarget)
+    print("Nontarget Triplets: ASD vs TD")
+    print(nontarget_comparison)
+  }
+}
+
+# Create the plot matching your image
+triplet_plot <- ggplot(triplet_means, aes(x = triplet_type, y = mean_accuracy, fill = triplet_type)) +
+  geom_col(width = 0.6, alpha = 0.8) +
+  geom_errorbar(aes(ymin = mean_accuracy - se_accuracy,
+                    ymax = mean_accuracy + se_accuracy),
+                width = 0.2, size = 1) +
+  facet_wrap(~ group, scales = "fixed") +
+  scale_fill_manual(values = c("target" = "#FDB8B8",
+                                "nontarget" = "#9FDEE0")) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", size = 1) +
+  labs(
+    title = "",
+    x = "Triplet Type",
+    y = "Triplet Accuracy",
+    fill = "Triplet Type"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.title = element_text(size = 12),
+    strip.text = element_text(size = 12, face = "bold"),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    panel.grid.minor = element_blank()
+  ) +
+  ylim(0, 1.0)
+
+print(triplet_plot)
+
+# Save the plot
+ggsave("triplet_type_comparison.png", triplet_plot, width = 10, height = 6, dpi = 300)
+
+# Calculate difference scores (Target - Nontarget) for each participant
+difference_data <- data %>%
+  select(ID, group, target, nontarget) %>%
+  mutate(triplet_effect = target - nontarget) %>%
+  filter(!is.na(triplet_effect))
+
+# Compare triplet effects between groups
+triplet_effect_summary <- difference_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_triplet_effect = mean(triplet_effect, na.rm = TRUE),
+    sd_triplet_effect = sd(triplet_effect, na.rm = TRUE),
+    n = n(),
+    se_triplet_effect = sd_triplet_effect / sqrt(n)
+  )
+
+print("\nTriplet Effect (Target - Nontarget) by Group:")
+print(triplet_effect_summary)
+
+# Test difference in triplet effects between groups
+asd_effects <- difference_data %>% filter(group == "ASD") %>% pull(triplet_effect)
+td_effects <- difference_data %>% filter(group == "TD") %>% pull(triplet_effect)
+
+triplet_effect_test <- t.test(asd_effects, td_effects)
+print("T-test for Triplet Effects between groups:")
+print(triplet_effect_test)
+
+```
+```{r}
+# ============================================================================
+# Analysis of Age Group x Diagnosis Interactions and 
+# Language-SL Relationships Over Development
+# ============================================================================
+
+# Load required libraries
+library(tidyverse)
+library(lme4)
+library(lmerTest)
+library(car)
+library(emmeans)
+library(ggplot2)
+library(gridExtra)
+
+# Load data
+data <- read.csv("matched_ASD_TD_final.csv")
+
+# ============================================================================
+# DATA PREPARATION
+# ============================================================================
+
+# Convert variables to appropriate types
+data <- data %>%
+  mutate(
+    group = factor(group, levels = c("TD", "ASD")),
+    scaled_rt_slope = as.numeric(scaled_rt_slope),
+    hit_rate = as.numeric(hit_rate),  # attended accuracy
+    nontarget = as.numeric(nontarget), # unattended accuracy
+    age_numeric = as.numeric(age_numeric),
+    rsr1_std = as.numeric(rsr1_std)  # language measure
+  )
+
+# Create age groups (younger vs older, median split)
+median_age <- median(data$age_numeric, na.rm = TRUE)
+data <- data %>%
+  mutate(
+    age_group = factor(
+      ifelse(age_numeric < median_age, "Younger", "Older"),
+      levels = c("Younger", "Older")
+    )
+  )
+
+# Summary statistics
+cat("\n====================================================================\n")
+cat("DATA SUMMARY\n")
+cat("====================================================================\n\n")
+
+cat("Sample sizes:\n")
+table(data$group, data$age_group) %>% print()
+
+cat("\n\nAge distribution:\n")
+data %>%
+  group_by(group, age_group) %>%
+  summarise(
+    n = n(),
+    mean_age = mean(age_numeric, na.rm = TRUE),
+    sd_age = sd(age_numeric, na.rm = TRUE),
+    min_age = min(age_numeric, na.rm = TRUE),
+    max_age = max(age_numeric, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  print()
+
+cat("\n\nDescriptive statistics by group and age:\n")
+data %>%
+  group_by(group, age_group) %>%
+  summarise(
+    # Language
+    mean_language = mean(rsr1_std, na.rm = TRUE),
+    sd_language = sd(rsr1_std, na.rm = TRUE),
+    # SL measures
+    mean_rt_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_rt_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    mean_attended = mean(hit_rate, na.rm = TRUE),
+    sd_attended = sd(hit_rate, na.rm = TRUE),
+    mean_unattended = mean(nontarget, na.rm = TRUE),
+    sd_unattended = sd(nontarget, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  print()
+
+# ============================================================================
+# QUESTION 1: AGE GROUP x DIAGNOSIS INTERACTION
+# Testing whether SL measures differ by age group and diagnosis
+# ============================================================================
+
+cat("\n\n====================================================================\n")
+cat("QUESTION 1: AGE GROUP x DIAGNOSIS INTERACTION\n")
+cat("====================================================================\n\n")
+
+# Model 1a: Scaled RT Slope
+cat("\n--- MODEL 1a: Scaled RT Slope ---\n")
+model_rt_slope <- lm(scaled_rt_slope ~ age_group * group, data = data)
+cat("\nANOVA results:\n")
+print(Anova(model_rt_slope, type = "III"))
+
+cat("\n\nModel summary:\n")
+print(summary(model_rt_slope))
+
+cat("\n\nEstimated marginal means:\n")
+emm_rt_slope <- emmeans(model_rt_slope, ~ age_group * group)
+print(emm_rt_slope)
+
+cat("\n\nPairwise comparisons:\n")
+print(pairs(emm_rt_slope))
+
+# Model 1b: Attended Accuracy (hit_rate)
+cat("\n\n--- MODEL 1b: Attended Accuracy ---\n")
+model_attended <- lm(hit_rate ~ age_group * group, data = data)
+cat("\nANOVA results:\n")
+print(Anova(model_attended, type = "III"))
+
+cat("\n\nModel summary:\n")
+print(summary(model_attended))
+
+cat("\n\nEstimated marginal means:\n")
+emm_attended <- emmeans(model_attended, ~ age_group * group)
+print(emm_attended)
+
+cat("\n\nPairwise comparisons:\n")
+print(pairs(emm_attended))
+
+# Model 1c: Unattended Accuracy
+cat("\n\n--- MODEL 1c: Unattended Accuracy ---\n")
+model_unattended <- lm(nontarget ~ age_group * group, data = data)
+cat("\nANOVA results:\n")
+print(Anova(model_unattended, type = "III"))
+
+cat("\n\nModel summary:\n")
+print(summary(model_unattended))
+
+cat("\n\nEstimated marginal means:\n")
+emm_unattended <- emmeans(model_unattended, ~ age_group * group)
+print(emm_unattended)
+
+cat("\n\nPairwise comparisons:\n")
+print(pairs(emm_unattended))
+
+# ============================================================================
+# QUESTION 2: LANGUAGE-SL RELATIONSHIP CHANGES OVER DEVELOPMENT
+# Testing whether the relationship between language and SL changes with age
+# ============================================================================
+
+cat("\n\n====================================================================\n")
+cat("QUESTION 2: LANGUAGE-SL RELATIONSHIP OVER DEVELOPMENT\n")
+cat("====================================================================\n\n")
+
+# Model 2a: Language predicting Scaled RT Slope with age moderation
+cat("\n--- MODEL 2a: Language → Scaled RT Slope (moderated by age) ---\n")
+model_lang_rt <- lm(scaled_rt_slope ~ rsr1_std * age_numeric * group, data = data)
+cat("\nANOVA results:\n")
+print(Anova(model_lang_rt, type = "III"))
+
+cat("\n\nModel summary:\n")
+print(summary(model_lang_rt))
+
+# Simple model without group interaction
+model_lang_rt_simple <- lm(scaled_rt_slope ~ rsr1_std * age_numeric, data = data)
+cat("\n\nSimplified model (without group):\n")
+print(Anova(model_lang_rt_simple, type = "III"))
+print(summary(model_lang_rt_simple))
+
+# Model 2b: Language predicting Attended Accuracy with age moderation
+cat("\n\n--- MODEL 2b: Language → Attended Accuracy (moderated by age) ---\n")
+model_lang_attended <- lm(hit_rate ~ rsr1_std * age_numeric * group, data = data)
+cat("\nANOVA results:\n")
+print(Anova(model_lang_attended, type = "III"))
+
+cat("\n\nModel summary:\n")
+print(summary(model_lang_attended))
+
+# Simple model without group interaction
+model_lang_attended_simple <- lm(hit_rate ~ rsr1_std * age_numeric, data = data)
+cat("\n\nSimplified model (without group):\n")
+print(Anova(model_lang_attended_simple, type = "III"))
+print(summary(model_lang_attended_simple))
+
+# Model 2c: Language predicting Unattended Accuracy with age moderation
+cat("\n\n--- MODEL 2c: Language → Unattended Accuracy (moderated by age) ---\n")
+model_lang_unattended <- lm(nontarget ~ rsr1_std * age_numeric * group, data = data)
+cat("\nANOVA results:\n")
+print(Anova(model_lang_unattended, type = "III"))
+
+cat("\n\nModel summary:\n")
+print(summary(model_lang_unattended))
+
+# Simple model without group interaction
+model_lang_unattended_simple <- lm(nontarget ~ rsr1_std * age_numeric, data = data)
+cat("\n\nSimplified model (without group):\n")
+print(Anova(model_lang_unattended_simple, type = "III"))
+print(summary(model_lang_unattended_simple))
+
+# ============================================================================
+# SEPARATE ANALYSES BY GROUP
+# ============================================================================
+
+cat("\n\n====================================================================\n")
+cat("SEPARATE ANALYSES BY DIAGNOSIS GROUP\n")
+cat("====================================================================\n\n")
+
+# TD group
+cat("\n--- TD GROUP ONLY ---\n")
+data_td <- data %>% filter(group == "TD")
+
+cat("\nRT Slope:\n")
+model_td_rt <- lm(scaled_rt_slope ~ rsr1_std * age_numeric, data = data_td)
+print(summary(model_td_rt))
+
+cat("\nAttended Accuracy:\n")
+model_td_attended <- lm(hit_rate ~ rsr1_std * age_numeric, data = data_td)
+print(summary(model_td_attended))
+
+cat("\nUnattended Accuracy:\n")
+model_td_unattended <- lm(nontarget ~ rsr1_std * age_numeric, data = data_td)
+print(summary(model_td_unattended))
+
+# ASD group
+cat("\n\n--- ASD GROUP ONLY ---\n")
+data_asd <- data %>% filter(group == "ASD")
+
+cat("\nRT Slope:\n")
+model_asd_rt <- lm(scaled_rt_slope ~ rsr1_std * age_numeric, data = data_asd)
+print(summary(model_asd_rt))
+
+cat("\nAttended Accuracy:\n")
+model_asd_attended <- lm(hit_rate ~ rsr1_std * age_numeric, data = data_asd)
+print(summary(model_asd_attended))
+
+cat("\nUnattended Accuracy:\n")
+model_asd_unattended <- lm(nontarget ~ rsr1_std * age_numeric, data = data_asd)
+print(summary(model_asd_unattended))
+
+# ============================================================================
+# VISUALIZATIONS
+# ============================================================================
+
+cat("\n\n====================================================================\n")
+cat("Creating visualizations...\n")
+cat("====================================================================\n\n")
+
+# Figure 1: Age Group x Diagnosis Interaction plots
+p1 <- ggplot(data, aes(x = age_group, y = scaled_rt_slope, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.2), 
+             alpha = 0.5, size = 2) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, 
+               position = position_dodge(0.75), color = "black", fill = "white") +
+  labs(title = "Scaled RT Slope by Age Group and Diagnosis",
+       x = "Age Group", y = "Scaled RT Slope",
+       fill = "Diagnosis") +
+  theme_minimal(base_size = 12) +
+  scale_fill_manual(values = c("TD" = "#00BFC4", "ASD" = "#F8766D"))
+
+p2 <- ggplot(data, aes(x = age_group, y = hit_rate, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.2), 
+             alpha = 0.5, size = 2) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, 
+               position = position_dodge(0.75), color = "black", fill = "white") +
+  labs(title = "Attended Accuracy by Age Group and Diagnosis",
+       x = "Age Group", y = "Attended Accuracy",
+       fill = "Diagnosis") +
+  theme_minimal(base_size = 12) +
+  scale_fill_manual(values = c("TD" = "#00BFC4", "ASD" = "#F8766D"))
+
+p3 <- ggplot(data, aes(x = age_group, y = nontarget, fill = group)) +
+  geom_boxplot(alpha = 0.7) +
+  geom_point(position = position_jitterdodge(jitter.width = 0.2), 
+             alpha = 0.5, size = 2) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, 
+               position = position_dodge(0.75), color = "black", fill = "white") +
+  labs(title = "Unattended Accuracy by Age Group and Diagnosis",
+       x = "Age Group", y = "Unattended Accuracy",
+       fill = "Diagnosis") +
+  theme_minimal(base_size = 12) +
+  scale_fill_manual(values = c("TD" = "#00BFC4", "ASD" = "#F8766D"))
+
+
+# Figure 2: Language-SL relationships by age
+p4 <- ggplot(data, aes(x = rsr1_std, y = scaled_rt_slope, color = age_numeric)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1) +
+  facet_wrap(~group) +
+  labs(title = "Language → Scaled RT Slope (colored by age)",
+       x = "Language Score (RSR1 Standard)", y = "Scaled RT Slope",
+       color = "Age (years)") +
+  theme_minimal(base_size = 12) +
+  scale_color_viridis_c()
+
+p5 <- ggplot(data, aes(x = rsr1_std, y = hit_rate, color = age_numeric)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1) +
+  facet_wrap(~group) +
+  labs(title = "Language → Attended Accuracy (colored by age)",
+       x = "Language Score (RSR1 Standard)", y = "Attended Accuracy",
+       color = "Age (years)") +
+  theme_minimal(base_size = 12) +
+  scale_color_viridis_c()
+
+p6 <- ggplot(data, aes(x = rsr1_std, y = nontarget, color = age_numeric)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1) +
+  facet_wrap(~group) +
+  labs(title = "Language → Unattended Accuracy (colored by age)",
+       x = "Language Score (RSR1 Standard)", y = "Unattended Accuracy",
+       color = "Age (years)") +
+  theme_minimal(base_size = 12) +
+  scale_color_viridis_c()
+
+
+# Figure 3: Language-SL relationships split by age group
+p7 <- ggplot(data, aes(x = rsr1_std, y = scaled_rt_slope, color = group)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~age_group) +
+  labs(title = "Language → Scaled RT Slope by Age Group",
+       x = "Language Score (RSR1 Standard)", y = "Scaled RT Slope",
+       color = "Diagnosis") +
+  theme_minimal(base_size = 12) +
+  scale_color_manual(values = c("TD" = "#00BFC4", "ASD" = "#F8766D"))
+
+p8 <- ggplot(data, aes(x = rsr1_std, y = hit_rate, color = group)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~age_group) +
+  labs(title = "Language → Attended Accuracy by Age Group",
+       x = "Language Score (RSR1 Standard)", y = "Attended Accuracy",
+       color = "Diagnosis") +
+  theme_minimal(base_size = 12) +
+  scale_color_manual(values = c("TD" = "#00BFC4", "ASD" = "#F8766D"))
+
+p9 <- ggplot(data, aes(x = rsr1_std, y = nontarget, color = group)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~age_group) +
+  labs(title = "Language → Unattended Accuracy by Age Group",
+       x = "Language Score (RSR1 Standard)", y = "Unattended Accuracy",
+       color = "Diagnosis") +
+  theme_minimal(base_size = 12) +
+  scale_color_manual(values = c("TD" = "#00BFC4", "ASD" = "#F8766D"))
+
+
+
+# Figure 4: Continuous age moderation visualization
+# Create age tertiles for clearer visualization
+data <- data %>%
+  mutate(age_tertile = cut(age_numeric, 
+                           breaks = quantile(age_numeric, probs = c(0, 1/3, 2/3, 1), na.rm = TRUE),
+                           labels = c("Youngest", "Middle", "Oldest"),
+                           include.lowest = TRUE))
+
+p10 <- ggplot(data, aes(x = rsr1_std, y = scaled_rt_slope, color = age_tertile)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~group) +
+  labs(title = "Language → Scaled RT Slope by Age Tertiles",
+       x = "Language Score (RSR1 Standard)", y = "Scaled RT Slope",
+       color = "Age Group") +
+  theme_minimal(base_size = 12) +
+  scale_color_manual(values = c("Youngest" = "#440154FF", 
+                                 "Middle" = "#31688EFF", 
+                                 "Oldest" = "#35B779FF"))
+
+p11 <- ggplot(data, aes(x = rsr1_std, y = hit_rate, color = age_tertile)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~group) +
+  labs(title = "Language → Attended Accuracy by Age Tertiles",
+       x = "Language Score (RSR1 Standard)", y = "Attended Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 12) +
+  scale_color_manual(values = c("Youngest" = "#440154FF", 
+                                 "Middle" = "#31688EFF", 
+                                 "Oldest" = "#35B779FF"))
+
+p12 <- ggplot(data, aes(x = rsr1_std, y = nontarget, color = age_tertile)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~group) +
+  labs(title = "Language → Unattended Accuracy by Age Tertiles",
+       x = "Language Score (RSR1 Standard)", y = "Unattended Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 12) +
+  scale_color_manual(values = c("Youngest" = "#440154FF", 
+                                 "Middle" = "#31688EFF", 
+                                 "Oldest" = "#35B779FF")
+
+print(p1)
+print(p2)
+print(p3)
+print(p4)
+print(p5)
+print(p6)
+print(p7)
+print(p8)
+print(p9)
+print(p10)
+print(p11)
+print(p12)
+cat("\nAll visualizations saved to /mnt/user-data/outputs/\n")
+
+# ============================================================================
+# SUMMARY OF KEY FINDINGS
+# ============================================================================
+
+cat("\n\n====================================================================\n")
+cat("SUMMARY OF KEY FINDINGS\n")
+cat("====================================================================\n\n")
+
+cat("QUESTION 1: Age Group x Diagnosis Interaction\n")
+cat("----------------------------------------------\n")
+cat("The analyses tested whether SL measures (scaled RT slope, attended\n")
+cat("accuracy, unattended accuracy) show different patterns across age\n")
+cat("groups (younger vs. older) and diagnosis groups (TD vs. ASD).\n\n")
+
+cat("Key findings:\n")
+cat("- Check the ANOVA results above for significant interaction effects\n")
+cat("- Significant main effects indicate overall differences\n")
+cat("- Significant interactions indicate that the effect of age differs\n")
+cat("  by diagnosis group (or vice versa)\n\n")
+
+cat("\nQUESTION 2: Language-SL Relationship Over Development\n")
+cat("------------------------------------------------------\n")
+cat("The analyses tested whether the relationship between language ability\n")
+cat("and SL measures changes as children get older.\n\n")
+
+cat("Key findings:\n")
+cat("- Look for significant language x age interactions\n")
+cat("- A significant interaction means the language-SL relationship\n")
+cat("  strengthens or weakens with age\n")
+cat("- Three-way interactions (language x age x group) test whether\n")
+cat("  this developmental change differs between TD and ASD groups\n\n")
+
+cat("\nInterpretation guide:\n")
+cat("- p < .05: statistically significant\n")
+cat("- p < .01: highly significant\n")
+cat("- p < .001: very highly significant\n\n")
+
+cat("Check the visualizations for intuitive understanding of the patterns!\n")
+cat("====================================================================\n\n")
+
+cat("\nAnalysis complete!\n")
+
+
+```
+
+Looking at RSR * age * diagosis in relation to 2AFC target accuracy
+```{r}
+# Simple R Code with Plots for RSR × Age Interaction Analysis
+# Model 1: 2afc ~ rsr * age
+# Model 2: 2afc ~ rsr * age * diagnosis
+
+# Load libraries
+library(car)
+library(ggplot2)
+
+# Prepare variables
+data$group <- factor(data$group, levels = c("TD", "ASD"))
+data$rsr1_std <- as.numeric(data$rsr1_std)
+data$age_numeric <- as.numeric(data$age_numeric)
+data$target <- as.numeric(data$target)
+
+# Create age groups for visualization
+data <- data %>%
+  mutate(
+    age_group = factor(
+      ifelse(age_numeric < median_age, "Younger", "Older"),
+      levels = c("Younger", "Older")
+    )
+  )
+
+# ============================================================================
+# MODEL 1: 2AFC ~ RSR * Age
+# ============================================================================
+
+cat("\n========== MODEL 1: 2afc ~ rsr * age ==========\n\n")
+
+model1 <- lm(target ~ rsr1_std * age_numeric, data = data)
+
+cat("Summary:\n")
+print(summary(model1))
+
+cat("\nANOVA:\n")
+print(Anova(model1, type = "III"))
+
+# Plot for Model 1
+p1b <- ggplot(data, aes(x = rsr1_std, y = target, color = age_group)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  labs(title = "Model 1: 2AFC Target Accuracy ~ RSR × Age",
+       x = "RSR Language Score",
+       y = "2AFC Attended Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 16),
+        legend.position = "right")
+
+print(p1)
+dev.off()
+
+
+# ============================================================================
+# MODEL 2: 2AFC ~ RSR * Age * Diagnosis
+# ============================================================================
+
+cat("\n\n========== MODEL 2: 2afc ~ rsr * age * diagnosis ==========\n\n")
+
+model2 <- lm(target ~ rsr1_std * age_numeric * group, data = data)
+
+cat("Summary:\n")
+print(summary(model2))
+
+cat("\nANOVA:\n")
+print(Anova(model2, type = "III"))
+
+# Plot for Model 2
+p2b <- ggplot(data, aes(x = rsr1_std, y = target, color = age_group)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~ group, labeller = labeller(group = c("TD" = "TD", "ASD" = "ASD"))) +
+  labs(title = "Model 2: 2AFC Target Accuracy ~ RSR × Age × Diagnosis",
+       x = "RSR Language Score",
+       y = "2AFC Attended Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 16),
+        legend.position = "bottom",
+        strip.text = element_text(face = "bold", size = 14)) 
+
+print(p2)
+dev.off()
+
+# ============================================================================
+# Model Comparison
+# ============================================================================
+
+cat("\n\n========== MODEL COMPARISON ==========\n\n")
+print(anova(model1, model2))
+
+cat("\n\nDone! Check your outputs folder for the plots.\n")
+
+```
+
+Looking at RSR * age in relation to 2AFC nontarget accuracy
+```{r}
+
+
+# Simple R Code with Plots for RSR × Age Interaction Analysis
+# Model 1: 2afc ~ rsr * age
+# Model 2: 2afc ~ rsr * age * diagnosis
+
+# Load libraries
+library(car)
+library(ggplot2)
+
+# Prepare variables
+data$group <- factor(data$group, levels = c("TD", "ASD"))
+data$rsr1_std <- as.numeric(data$rsr1_std)
+data$age_numeric <- as.numeric(data$age_numeric)
+data$nontarget <- as.numeric(data$nontarget)
+
+# Create age groups for visualization
+
+# ============================================================================
+# MODEL 1: 2AFC ~ RSR * Age
+# ============================================================================
+
+cat("\n========== MODEL 1: 2afc ~ rsr * age ==========\n\n")
+
+model1 <- lm(nontarget ~ rsr1_std * age_numeric, data = data)
+
+cat("Summary:\n")
+print(summary(model1))
+
+cat("\nANOVA:\n")
+print(Anova(model1, type = "III"))
+
+# Plot for Model 1
+p1a <- ggplot(data, aes(x = rsr1_std, y = nontarget, color = age_group)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  labs(title = "Model 1: 2AFC nontarget Accuracy ~ RSR × Age",
+       x = "RSR Language Score",
+       y = "2AFC Unattended Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 16),
+        legend.position = "right")
+print(p1)
+dev.off()
+
+
+# ============================================================================
+# MODEL 2: 2AFC ~ RSR * Age * Diagnosis
+# ============================================================================
+
+cat("\n\n========== MODEL 2: 2afc ~ rsr * age * diagnosis ==========\n\n")
+
+model2 <- lm(nontarget ~ rsr1_std * age_numeric * group, data = data)
+
+cat("Summary:\n")
+print(summary(model2))
+
+cat("\nANOVA:\n")
+print(Anova(model2, type = "III"))
+
+# Plot for Model 2
+p2a <- ggplot(data, aes(x = rsr1_std, y = nontarget, color = age_group)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~ group, labeller = labeller(group = c("TD" = "TD", "ASD" = "ASD"))) +
+  labs(title = "Model 2: 2AFC nontarget Accuracy ~ RSR × Age × Diagnosis",
+       x = "RSR Language Score",
+       y = "2AFC Unattended Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 16),
+        legend.position = "bottom",
+        strip.text = element_text(face = "bold", size = 14)) 
+
+print(p2)
+dev.off()
+
+# ============================================================================
+# Model Comparison
+# ============================================================================
+
+cat("\n\n========== MODEL COMPARISON ==========\n\n")
+print(anova(model1, model2))
+
+cat("\n\nDone! Check your outputs folder for the plots.\n")
+
+
+
+```
+
+Looking at diagnosis * age in relation to 2AFC average accuracy
+```{r}
+
+
+# Simple R Code with Plots for RSR × Age Interaction Analysis
+# Model 1: 2afc ~ rsr * age
+# Model 2: 2afc ~ rsr * age * diagnosis
+
+# Load libraries
+library(car)
+library(ggplot2)
+
+data <- read.csv("/Users/ciriello.a/Blast Data/Matched_BLAST.csv")
+
+# Prepare variables
+data$group <- factor(data$group, levels = c("TD", "ASD"))
+data$rsr1_std <- as.numeric(data$rsr1_std)
+data$age_numeric <- as.numeric(data$age_numeric)
+data$subj_corr <- as.numeric(data$subj_corr)
+
+# Create age groups for visualization
+
+# ============================================================================
+# MODEL 1: 2AFC ~ RSR * Age
+# ============================================================================
+
+cat("\n========== MODEL 1: 2afc ~ rsr * age ==========\n\n")
+
+model1 <- lm(subj_corr ~ rsr1_std * age_numeric, data = data)
+
+cat("Summary:\n")
+print(summary(model1))
+
+cat("\nANOVA:\n")
+print(Anova(model1, type = "III"))
+
+# Plot for Model 1
+p3a <- ggplot(data, aes(x = rsr1_std, y = subj_corr, color = age_group)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  labs(title = "Model 1: 2AFC Accuracy ~ RSR × Age",
+       x = "RSR Language Score",
+       y = "2AFC Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 16),
+        legend.position = "right")
+
+
+
+# ============================================================================
+# MODEL 2: 2AFC ~ RSR * Age * Diagnosis
+# ============================================================================
+
+cat("\n\n========== MODEL 2: 2afc ~ rsr * age * diagnosis ==========\n\n")
+
+model2 <- lm(subj_corr ~ rsr1_std * age_numeric * group, data = data)
+
+cat("Summary:\n")
+print(summary(model2))
+
+cat("\nANOVA:\n")
+print(Anova(model2, type = "III"))
+
+# Plot for Model 2
+p3b <- ggplot(data, aes(x = rsr1_std, y = subj_corr, color = age_group)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  facet_wrap(~ group, labeller = labeller(group = c("TD" = "TD", "ASD" = "ASD"))) +
+  labs(title = "Model 2: 2AFC Accuracy ~ RSR × Age × Diagnosis",
+       x = "RSR Language Score",
+       y = "2AFC Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 16),
+        legend.position = "bottom",
+        strip.text = element_text(face = "bold", size = 14)) 
+
+
+
+# ============================================================================
+# MODEL 3: 2AFC ~ Age * Diagnosis
+# ============================================================================
+
+model3 <- lm(subj_corr ~ group * age_numeric, data = data)
+
+cat("Summary:\n")
+print(summary(model3))
+
+cat("\nANOVA:\n")
+print(Anova(model3, type = "III"))
+
+# Plot for Model 1
+p3c <- ggplot(data, aes(x = age_numeric, y = subj_corr, color = group)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 1.5) +
+  labs(title = "Model 1: 2AFC Mean Accuracy ~  × Age",
+       x = "Diagnosis group",
+       y = "2AFC Accuracy",
+       color = "Age Group") +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 16),
+        legend.position = "right")
+
+
+
+# ============================================================================
+# Model Comparison
+# ============================================================================
+
+cat("\n\n========== MODEL COMPARISON ==========\n\n")
+print(anova(model1, model2))
+
+cat("\n\nDone! Check your outputs folder for the plots.\n")
+
+
+
+```
+
+
+Looking at diagnosis * age group in relation to 2AFC average accuracy combining both adults and children 
+```{r}
+
+
+# Simple R Code with Plots for RSR × Age Interaction Analysis
+# Model 1: 2afc ~ rsr * age
+# Model 2: 2afc ~ rsr * age * diagnosis
+
+# Load libraries
+library(car)
+library(ggplot2)
+
+
+mola_data <- read.csv("/Users/ciriello.a/All MOLA Data 2.csv")
+
+# ============================================================================
+# LINEAR REGRESSION: Learning Performance by Age Group and Diagnosis
+# ============================================================================
+# Model: subj_corr ~ age_group * diagnosis
+# This tests if learning differs between adults/children and ASD/NT groups
+# ============================================================================
+
+
+# Create age group variable (children < 18, adults >= 18)
+mola_data <- mola_data %>%
+  mutate(age_group = ifelse(age_numeric < 18, "Child", "Adult")) %>%
+  rename(diagnosis = group)
+
+# Remove missing values
+mola_data_clean <- mola_data %>%
+  filter(!is.na(subj_corr) & !is.na(diagnosis) & 
+         diagnosis != "" & !is.na(age_group))
+
+# Check sample sizes
+cat("Total N =", nrow(mola_data_clean), "\n\n")
+cat("Sample sizes by group:\n")
+print(table(mola_data_clean$age_group, mola_data_clean$diagnosis))
+
+# Descriptive statistics
+cat("\n\nMean learning performance (subj_corr):\n")
+means_table <- mola_data_clean %>%
+  group_by(age_group, diagnosis) %>%
+  summarise(
+    N = n(),
+    Mean = round(mean(subj_corr), 3),
+    SD = round(sd(subj_corr), 3),
+    .groups = "drop"
+  )
+print(means_table)
+
+# Run the regression model
+# age_group * diagnosis includes:
+#   - Main effect of age_group (Adult vs Child)
+#   - Main effect of diagnosis (ASD vs NT)
+#   - Interaction (does age effect differ by diagnosis?)
+model2 <- lm(nontarget ~ age_numeric * group, data = blast_data)
+
+# Display results
+cat("\n\n")
+cat("================================================================\n")
+cat("REGRESSION RESULTS: subj_corr ~ age_group * diagnosis\n")
+cat("================================================================\n\n")
+summary(model2)
+
+model3 <- lm(target ~ age_numeric * group, data = adult_data)
+
+# Display results
+cat("\n\n")
+cat("================================================================\n")
+cat("REGRESSION RESULTS: subj_corr ~ age_group * diagnosis\n")
+cat("================================================================\n\n")
+summary(model3)
+
+asd_cor <- cor.test(blast_data$rsr1_std[blast_data$group == "TD"], 
+                    blast_data$scaled_rt_slope[blast_data$group == "TD"])
+
+print(asd_cor)
+# Confidence intervals
+cat("\n95% Confidence Intervals:\n")
+print(confint(model2))
+
+# ANOVA table (tests overall significance of each term)
+cat("\n\nANOVA Table:\n")
+print(anova(model2))
+
+# Create diagnostic plots
+png("regression_diagnostics.png", width = 1000, height = 800)
+par(mfrow = c(2, 2))
+plot(model2, main = "Model Diagnostics")
+dev.off()
+cat("\nDiagnostic plots saved to: regression_diagnostics.png\n")
+
+# ============================================================================
+# INTERPRETATION GUIDE
+# ============================================================================
+cat("\n\n")
+cat("================================================================\n")
+cat("HOW TO INTERPRET THE RESULTS\n")
+cat("================================================================\n\n")
+cat("COEFFICIENTS:\n")
+cat("  (Intercept) = Mean for reference group (Adult + ASD)\n")
+cat("  age_groupChild = Difference: Children - Adults (within ASD)\n")
+cat("  diagnosisNT = Difference: NT - ASD (within Adults)\n")
+cat("  age_groupChild:diagnosisNT = INTERACTION\n")
+cat("    - Tests if the age effect differs between diagnoses\n")
+cat("    - If significant: adults/children difference is NOT the same\n")
+cat("      for both ASD and NT groups\n\n")
+cat("SIGNIFICANCE:\n")
+cat("  p < 0.05 = statistically significant effect\n")
+cat("  Check the interaction term first!\n")
+cat("================================================================\n")
+
+
+```
+
+RSR ~ SSL 
+```{r}
+
+calls_acc_triplet <- read.csv("/Users/ciriello.a/mean_acc_beh.csv")
+
+library(dplyr)
+
+calls_acc_triplet <- calls_acc_triplet %>%
+  mutate(ASD = case_when(
+    is.na(ASD) ~ "ASD",
+    ASD == 2 ~ "ASD",
+    TRUE ~ ASD  # Keep everything else as is
+  ))
+
+cat("\n========== MODEL 1: 2afc ~ rsr * age ==========\n\n")
+
+model1 <- lm(wj_fluency ~ mean_acc * target_triplet * ASD, data = calls_acc_triplet)
+summary(model1)
+
+model2 <- lm(rsr1_std ~ accuracy * triplet_type * group, data = blast_long)
+summary(model2)
+
+library(emmeans)
+
+# Probe the interaction in adults
+# Get simple slopes for attended vs unattended triplets
+emtrends(model1, ~ target_triplet, var = "mean_acc")
+
+# Compare the slopes
+emtrends(model1, pairwise ~ target_triplet, var = "mean_acc")
+
+library(dplyr)
+calls_acc_triplet <- calls_acc_triplet %>%
+  mutate(ASD = ifelse(is.na(ASD) | ASD == 2, "ASD", ASD))
+
+library(tidyr)
+blast_long <- read.csv("/Users/ciriello.a/Blast Data/Matched_BLAST.csv")
+
+
+blast_long <- blast_long %>%
+  pivot_longer(
+    cols = c(nontarget, target),           # Columns to reshape
+    names_to = "triplet_type",             # New column name for triplet type
+    values_to = "accuracy"                 # New column name for accuracy values
+  ) %>%
+  mutate(
+    # Rename the triplet types to match your format
+    triplet_type = case_when(
+      triplet_type == "target" ~ "Attended Triplets",
+      triplet_type == "nontarget" ~ "Unattended Triplets",
+      TRUE ~ triplet_type
+    )
+  )
+
+library(dplyr)
+
+blast_long %>%
+  distinct(ID)
+
+```
+
+```{r}
+
+
+
+# Simple R Code with Plots for RSR × Age Interaction Analysis
+# Model 1: 2afc ~ rsr * age
+# Model 2: 2afc ~ rsr * age * diagnosis
+
+# Load libraries
+library(car)
+library(ggplot2)
+
+mola_data <- read.csv("/Users/ciriello.a/blast_calls_ssl_beh.csv")
+
+adult_data <- mola_data[mola_data$Age_Group == "Adult", ]
+
+# ============================================================================
+# LINEAR REGRESSION: Learning Performance by Age Group and Diagnosis
+# ============================================================================
+# Model: scaled_rt_slope ~ age_group * diagnosis
+# This tests if learning differs between adults/children and ASD/NT groups
+# ============================================================================
+
+
+# Create age group variable (children < 18, adults >= 18)
+mola_data <- mola_data %>%
+  mutate(age_group = ifelse(age_numeric < 18, "Child", "Adult")) %>%
+  rename(diagnosis = group)
+
+# Remove missing values
+mola_data_clean <- mola_data %>%
+  filter(!is.na(scaled_rt_slope) & !is.na(diagnosis) & 
+         diagnosis != "" & !is.na(age_group))
+
+# Check sample sizes
+cat("Total N =", nrow(mola_data), "\n\n")
+cat("Sample sizes by group:\n")
+print(table(mola_data$Age_Group, mola_data$group))
+
+# Descriptive statistics
+cat("\n\nMean learning performance (scaled_rt_slope):\n")
+means_table <- mola_data %>%
+  group_by(Age_Group, group) %>%
+  summarise(
+    N = n(),
+    Mean = round(mean(scaled_rt_slope), 3),
+    SD = round(sd(scaled_rt_slope), 3),
+    .groups = "drop"
+  )
+print(means_table)
+
+# Run the regression model
+# age_group * diagnosis includes:
+#   - Main effect of age_group (Adult vs Child)
+#   - Main effect of diagnosis (ASD vs NT)
+#   - Interaction (does age effect differ by diagnosis?)
+model <- lm(subj_corr ~ Age_Group * diagnosis, data = mola_data)
+
+# Relevel diagnosis so ASD is the reference
+mola_data$diagnosis <- relevel(factor(mola_data$diagnosis), ref = "NT")
+blast_data$group <- relevel(factor(blast_data$group), ref = "TD")
+blast_long$group <- relevel(factor(blast_long$group), ref = "TD")
+adult_data$group <- relevel(factor(adult_data$group), ref = "NT")
+calls_acc_triplet$ASD <- relevel(factor(calls_acc_triplet$ASD), ref = "NT")
+# Then run your model
+model <- lm(scaled_rt_slope ~ Age_Group * diagnosis, data = mola_data)
+summary(model)
+
+# Display results
+cat("\n\n")
+cat("================================================================\n")
+cat("REGRESSION RESULTS: scaled_rt_slope ~ age_group * diagnosis\n")
+cat("================================================================\n\n")
+summary(model)
+
+# Confidence intervals
+cat("\n95% Confidence Intervals:\n")
+print(confint(model))
+
+# ANOVA table (tests overall significance of each term)
+cat("\n\nANOVA Table:\n")
+print(anova(model))
+
+# Create diagnostic plots
+png("regression_diagnostics.png", width = 1000, height = 800)
+par(mfrow = c(2, 2))
+plot(model, main = "Model Diagnostics")
+dev.off()
+cat("\nDiagnostic plots saved to: regression_diagnostics.png\n")
+
+# ============================================================================
+# INTERPRETATION GUIDE
+# ============================================================================
+cat("\n\n")
+cat("================================================================\n")
+cat("HOW TO INTERPRET THE RESULTS\n")
+cat("================================================================\n\n")
+cat("COEFFICIENTS:\n")
+cat("  (Intercept) = Mean for reference group (Adult + ASD)\n")
+cat("  age_groupChild = Difference: Children - Adults (within ASD)\n")
+cat("  diagnosisNT = Difference: NT - ASD (within Adults)\n")
+cat("  age_groupChild:diagnosisNT = INTERACTION\n")
+cat("    - Tests if the age effect differs between diagnoses\n")
+cat("    - If significant: adults/children difference is NOT the same\n")
+cat("      for both ASD and NT groups\n\n")
+cat("SIGNIFICANCE:\n")
+cat("  p < 0.05 = statistically significant effect\n")
+cat("  Check the interaction term first!\n")
+cat("================================================================\n")
+
+
+```
+
+##zhenghan Analyses 1/30/26
+```{r}
+
+calls_acc_triplet = calls_acc_triplet %>%
+  filter(!is.na(wj_fluency))
+
+adult_model1.0 = lm(scaled_rt_slope ~ wj_fluency * group +age_numeric, data=adult_data)
+summary(adult_model1.0)
+
+adult_model1.1 = lm(mean_acc~ target_triplet*ASD*wj_fluency, data=calls_acc_triplet)
+summary(adult_model1.1)
+
+adult_model2 = lm(wj_fluency ~ subj_corr*group + scaled_rt_slope*group +age_numeric, data=adult_data)
+summary(adult_model2)
+
+
+###child_model = lm(subj_corr ~ rsr1_std * group, data=blast_data)
+###summary(child_model)
+
+child_model1.0 = lm(scaled_rt_slope ~ rsr1_std * group + age_numeric, data=blast_data)
+summary(child_model1.0)
+
+child_model1.1 = lm(accuracy~triplet_type*group*rsr1_std + age_numeric,data=blast_long)
+summary(child_model1.1)
+ 
+child_model2 = lm(rsr1_std ~ subj_corr*group + scaled_rt_slope*group + age_numeric, data=blast_data)
+summary(child_model2)
+
+
+child_modelBF = lmBF(accuracy~triplet_type*group*rsr1_std + age_numeric,data=blast_long)
+summary(child_modelBF)
+
+
+
+two_way_child <- lmBF(accuracy ~ triplet_type * group + rsr1_std, data = blast_long) / lmBF(accuracy ~ triplet_type + group + rsr1_std, data = blast_long)
+summary(two_way_child)
+
+three_way_child <- lmBF(accuracy ~ rsr1_std * triplet_type * group, data = blast_long) / lmBF(accuracy ~ rsr1_std + triplet_type + group + rsr1_std:triplet_type + rsr1_std:group + triplet_type:group, data = blast_long)
+summary(three_way_child)
+
+```
+
+##Bayes Factors Analysis 
+```{r}
+install.packages("BayesFactor")
+library(BayesFactor)
+
+# Bayes factor for correlation
+bf_correlation1.0 <- correlationBF(blast_data$rsr1_std, blast_data$scaled_rt_slope)
+print(bf_correlation1.0)
+bf_value <- extractBF(bf_correlation1.0)$bf
+print(paste("BF10 =", round(bf_value, 2)))
+
+bf_correlation1.1 <- correlationBF(blast_data$rsr1_std, blast_data$subj_corr)
+print(bf_correlation1.1)
+bf_value <- extractBF(bf_correlation)$bf
+print(paste("BF10 =", round(bf_value, 2)))
+
+bf_correlation2.0 <- correlationBF(adult_data$wj_fluency, adult_data$scaled_rt_slope)
+print(bf_correlation2.0)
+bf_value <- extractBF(bf_correlation)$bf
+print(paste("BF10 =", round(bf_value, 2)))
+
+bf_correlation2.1 <- correlationBF(adult_data$wj_fluency, adult_data$subj_corr)
+print(bf_correlation2.1)
+bf_value <- extractBF(bf_correlation)$bf
+print(paste("BF10 =", round(bf_value, 2)))
+
+
+#Bayes Factors by group
+
+asd_child <- blast_data %>% filter(group == "ASD")
+bf_asd <- correlationBF(nt_blast$rsr1_std, nt_blast$scaled_rt_slope)
+print("ASD Group:")
+print(bf_asd)
+
+# NT group
+nt_adult <- adult_data %>% filter(group == "NT")
+bf_nt <- correlationBF(nt_adult$wj_fluency, nt_adult$scaled_rt_slope)
+print("NT Group:")
+print(bf_nt)
+
+# Summary table
+data.frame(
+  Group = c("ASD", "NT"),
+  BF10 = c(extractBF(bf_asd)$bf, extractBF(bf_nt)$bf)
+)
+
+bf_onesamle <- ttestBF(nt_adult$scaled_rt_slope, mu = 0)
+print(bf_onesamle)
+
+bf_ttest <- ttestBF(formula = subj_corr ~ group, data = blast_data)
+print(bf_ttest)
+
+bf_model1 <- lmBF(subj_corr ~ Age_Group + diagnosis, data = mola_data)
+summary(bf_model1)
+
+```
+
+##Looking at wj_fluency distributions 
+
+```{r}
+# Both groups together for comparison
+ggplot(adult_data, aes(x = wj_fluency, fill = group)) +
+  geom_histogram(aes(y = after_stat(density)), 
+                 bins = 15, 
+                 alpha = 0.6, 
+                 position = "identity",
+                 color = "black") +
+  geom_density(aes(color = group), size = 1.2, fill = NA) +
+  scale_fill_manual(values = c("ASD" = "#FDB8B8", "NT" = "#9FDEE0")) +
+  scale_color_manual(values = c("ASD" = "#D32F2F", "NT" = "#00838F")) +
+  labs(
+    title = "Distribution of WJ Fluency Scores by Group",
+    x = "WJ Fluency Score",
+    y = "Density"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 14, face = "bold"),
+    axis.title = element_text(size = 12)
+  )
+
+# Statistical comparison
+adult_data %>%
+  group_by(group) %>%
+  summarise(
+    n = n(),
+    mean = mean(wj_fluency, na.rm = TRUE),
+    sd = sd(wj_fluency, na.rm = TRUE),
+    median = median(wj_fluency, na.rm = TRUE),
+    min = min(wj_fluency, na.rm = TRUE),
+    max = max(wj_fluency, na.rm = TRUE)
+  )
+
+# Test for equal variances
+var.test(wj_fluency ~ group, data = blast_data)
+
+```
+
+##Looking at wj fluency x unattended accuracy in both groups to see if there is similar correlation
+```{r}
+library(ggplot2)
+library(dplyr)
+
+# Filter for unattended triplets only
+Unattended_data <- blast_long %>%
+  filter(triplet_type == "Unattended Triplets")
+
+# Create scatter plot with regression lines for each group
+ggplot(blast_data, aes(x = rsr1_raw, y = subj_corr, color = group)) +
+  geom_point(size = 3, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, size = 1.2) +
+  scale_color_manual(values = c("TD" = "#9FDEE0", "ASD" = "#FDB8B8"),
+                     labels = c("NT" = "NT", "ASD" = "ASD")) +
+  labs(
+    title = "RSR vs. Accuracy by Group",
+    x = "RSR1",
+    y = "Triplet Accuracy",
+    color = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 14, face = "bold"),
+    axis.title = element_text(size = 12),
+    legend.position = "right"
+  )
+
+##rsr by slope
+ggplot(blast_data, aes(x = rsr1_std, y = subj_corr, color = group)) +
+  geom_point(size = 3, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, size = 1.2) +
+  scale_color_manual(values = c("TD" = "#9FDEE0", "ASD" = "#FDB8B8"),
+                     labels = c("NT" = "NT", "ASD" = "ASD")) +
+  labs(
+    title = "RSR vs. Attended Accuracy by Group",
+    x = "RSR1",
+    y = "Attended Accuracy",
+    color = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 14, face = "bold"),
+    axis.title = element_text(size = 12),
+    legend.position = "right"
+  )
+print(interaction_plot1)
+
+ggplot(adult_data, aes(x = wj_fluency, y = scaled_rt_slope, color = group)) +
+  geom_point(size = 3, alpha = 0.6) +
+  geom_smooth(method = "lm", se = TRUE, size = 1.2) +
+  scale_color_manual(values = c("TD" = "#9FDEE0", "ASD" = "#FDB8B8"),
+                     labels = c("NT" = "NT", "ASD" = "ASD")) +
+  labs(
+    title = "WJ Fluency vs. Accuracy by Group",
+    x = "WJ Fluency",
+    y = "Scaled RT Slope",
+    color = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 14, face = "bold"),
+    axis.title = element_text(size = 12),
+    legend.position = "right"
+  )
+
+# Get correlation coefficients for each group
+blast_data %>%
+  group_by(group) %>%
+  summarise(
+    n = n(),
+    correlation = cor(rsr1_std, subj_corr, use = "complete.obs"),
+    mean_fluency = mean(rsr1_std, na.rm = TRUE),
+    mean_accuracy = mean(subj_corr, na.rm = TRUE)
+  )
+
+# Get regression slopes for each group
+nt_model <- lm(mean_acc ~ wj_fluency, data = Attended_data %>% filter(ASD == "NT"))
+asd_model <- lm(mean_acc ~ wj_fluency, data = Attended_data %>% filter(ASD == "ASD"))
+
+cat("NT Group:\n")
+summary(nt_model)
+
+cat("\nASD Group:\n")
+summary(asd_model)
+
+```
+
+##Creating and interaction plot for age group x diagnosis
+```{r}
+# Load required packages
+library(tidyverse)
+library(patchwork)
+
+# Prepare summary statistics
+summary_data <- mola_data %>%
+  group_by(Age_Group, diagnosis) %>%
+  summarise(
+    mean_accuracy = mean(subj_corr, na.rm = TRUE),
+    se_accuracy = sd(subj_corr, na.rm = TRUE) / sqrt(n()),
+    mean_rt_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    se_rt_slope = sd(scaled_rt_slope, na.rm = TRUE) / sqrt(n()),
+    .groups = 'drop'
+  )
+
+# Check what your actual group levels are
+print(unique(mola_data$diagnosis))
+print(unique(mola_data$Age_Group))
+
+# Plot 1: RT Slope Interaction
+p1 <- ggplot(summary_data, aes(x = Age_Group, y = mean_rt_slope, 
+                                color = diagnosis, group = diagnosis)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = mean_rt_slope - se_rt_slope, 
+                    ymax = mean_rt_slope + se_rt_slope), 
+                width = 0.1, linewidth = 0.8) +
+  scale_color_manual(values = c("#B8A8D4", "#E8D896")) +  # Simplified - will use whatever levels exist
+  labs(x = "Age Group", 
+       y = "Mean RT Slope (scaled)",
+       title = "RT Slope",
+       color = "Group") +
+  theme_classic(base_size = 12) +
+  theme(axis.title = element_text(face = "bold"),
+        legend.position = "right",
+        plot.title = element_text(hjust = 0.5))
+
+# Plot 2: Accuracy Interaction
+p2 <- ggplot(summary_data, aes(x = Age_Group, y = mean_accuracy, 
+                                color = diagnosis, group = diagnosis)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = mean_accuracy - se_accuracy, 
+                    ymax = mean_accuracy + se_accuracy), 
+                width = 0.1, linewidth = 0.8) +
+  scale_color_manual(values = c("#B8A8D4", "#E8D896")) +  # Simplified
+  labs(x = "Age Group", 
+       y = "Mean Accuracy",
+       title = "Accuracy",
+       color = "Group") +
+  theme_classic(base_size = 12) +
+  theme(axis.title = element_text(face = "bold"),
+        legend.position = "right",
+        plot.title = element_text(hjust = 0.5))
+
+# Combine plots side by side
+combined_plot <- p1 + p2 + plot_layout(guides = "collect")
+
+# Save
+ggsave("interaction_plots.png", combined_plot, width = 10, height = 5, dpi = 300)
+
+# Display
+print(combined_plot)
+```
+```{r}
+library(ggplot2)
+library(ggforce)
+
+# Create schematic
+skills_data <- data.frame(
+  Domain = c("Vocabulary", "Grammar", "Phonology", 
+             "Pragmatics", "Social Use", "Figurative Language"),
+  Similarity = c("Similar", "Similar", "Similar", 
+                 "Different", "Different", "Different"),
+  x = c(1, 1, 1, 3, 3, 3),
+  y = c(3, 2, 1, 3, 2, 1)
+)
+
+ggplot(skills_data, aes(x = x, y = y, label = Domain, fill = Similarity)) +
+  geom_tile(width = 1.5, height = 0.8, color = "white", size = 2) +
+  geom_text(size = 5, fontface = "bold") +
+  scale_fill_manual(values = c("Similar" = "#95E1D3", "Different" = "#F38181")) +
+  annotate("text", x = 1, y = 4, label = "INTACT SKILLS", 
+           size = 6, fontface = "bold", color = "#2C6E49") +
+  annotate("text", x = 3, y = 4, label = "IMPAIRED SKILLS", 
+           size = 6, fontface = "bold", color = "#AA4465") +
+  theme_void() +
+  theme(legend.position = "none") +
+  xlim(0, 4) +
+  ylim(0, 4.5)
+```
+Beta Values
+
+```{r}
+# Standardize all continuous variables
+adult_data_scaled <- adult_data %>%
+  mutate(
+    scaled_rt_slope_z = scale(scaled_rt_slope),
+    wj_fluency_z = scale(wj_fluency),
+    subj_corr_z = scale(subj_corr),
+    age_numeric_z = scale(age_numeric)
+  )
+
+# Then rerun your models with the _z versions
+# Model 1: Language → SL (RT Slope)
+lm(scaled_rt_slope_z ~ wj_fluency_z * group + age_numeric_z, 
+   data = adult_data_scaled)
+
+# Model 2a: SL → Language
+lm(subj_corr_z ~ wj_fluency_z * group + age_numeric_z, 
+   data = adult_data_scaled)
+
+# Model 2b: SL → Language
+lm(wj_fluency_z ~ subj_corr_z * group + scaled_rt_slope_z * group + age_numeric_z, 
+   data = adult_data_scaled)
+
+
+####Child 
+
+child_data_scaled <- blast_data %>%
+  mutate(
+    scaled_rt_slope_z = scale(scaled_rt_slope),
+    rsr1_std_z = scale(rsr1_std),
+    subj_corr_z = scale(subj_corr),
+    age_numeric_z = scale(age_numeric)
+  )
+
+# Then rerun your models with the _z versions
+# Model 1: Language → SL (RT Slope)
+lm(scaled_rt_slope_z ~ rsr1_std_z * group + age_numeric_z, 
+   data = child_data_scaled)
+
+# Model 2a: SL → Language
+lm(subj_corr_z ~ rsr1_std_z * group + age_numeric_z, 
+   data = child_data_scaled)
+
+# Model 2b: SL → Language
+lm(rsr1_std_z ~ subj_corr_z * group + scaled_rt_slope_z * group + age_numeric_z, 
+   data = child_data_scaled)
+
+
+
+```
+
+Effect Sizes
+```{r}
+
+calls_acc_triplet <- calls_acc_triplet %>% left_join(adult_data %>% select(ID, age_numeric), by = c("Participant.Public.ID" = "ID"))
+install.packages("effectsize")
+library(effectsize)
+
+# Run your model as normal
+model1.0 <- lm(wj_fluency ~ subj_corr * group + scaled_rt_slope * group + age_numeric, 
+            data = adult_data)
+summary(model1.0)
+r2_semipartial(model1.0)
+model1.1 <- lm(scaled_rt_slope ~ wj_fluency * group + age_numeric, 
+   data = adult_data)
+model1.2 <- lm(mean_acc ~ target_triplet*wj_fluency*ASD +age_numeric, 
+   data = calls_acc_triplet)
+r2_semipartial(model1.2)
+summary(model1.2)
+
+child_model1.0 = lm(scaled_rt_slope ~ rsr1_std * group + age_numeric, data=blast_data)
+r2_semipartial(child_model1.0)
+
+child_model1.1 = lm(accuracy~triplet_type*group*rsr1_std + age_numeric,data=blast_long)
+summary(child_model1.1)
+r2_semipartial(child_model1.1)
+
+child_model2 = lm(rsr1_std ~ subj_corr*group + scaled_rt_slope*group + age_numeric, data=blast_data)
+r2_semipartial(child_model2)
+
+
+# Get semi-partial R² for each predictor
+r2_semipartial(model1.2)
+```
+
