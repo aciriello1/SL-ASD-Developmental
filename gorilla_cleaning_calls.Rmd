@@ -1,7 +1,7 @@
 ---
 title: "CALLS gorilla cleaning "
-author: "Jojo Hu"
-date: '2023-08-30'
+author: "Anna Ciriello"
+date: '2026-07-09'
 output: html_document
 ---
 
@@ -15,8 +15,6 @@ output_path <- "/Users/ciriello.a/Blast Data/Raw SL data - CALLS"
 
 gDF <- read.csv("/Users/ciriello.a/Desktop/Behavioral Manuscript Data/SSL data/Raw SL data - CALLS/Mola_calls_ssl_raw.csv")
 
-
-# Rbind data frames with different column length, fill = TRUE fills nonmatched columns with NA in the nonmatched dataframe
 library(data.table)
 indx <- sapply(gDF, ncol)
 
@@ -38,24 +36,9 @@ gDF %>%
 
 ```
 
-## Extract data for different tasks
+## Extract data for different tasks (we only use SSL for CALLS)
 ```{r}
 gDF$Task.Name <- trimws(gDF$Task.Name)
-
-lslSICR <- 
-  gDF %>%
-  dplyr::mutate(Task.Name = as.character(Task.Name)) %>%
-  filter(Task.Name %in% "LSL SICR Task")
-
-sslSICR <- 
-  gDF %>%
-  dplyr::mutate(Task.Name = as.character(Task.Name)) %>%
-  filter(Task.Name %in% "SSL SICR Task")
-
-lsl <- 
-  gDF %>%
-  dplyr::mutate(Task.Name = as.character(Task.Name)) %>%
-  filter(Task.Name %in% "LSL Task (Clone)")
 
 ssl <- 
   gDF %>%
@@ -158,7 +141,7 @@ hit_count <-
   dplyr::mutate(hit = ifelse(!is.na(first_response) & first_response != Inf & !is.na(time_adjustment) & Spreadsheet..stimuli == target, 1, NA)) %>%
   dplyr::mutate(miss = ifelse(first_response == Inf & !is.na(time_adjustment) & Spreadsheet..stimuli == target, 1, NA)) %>%
   dplyr::mutate(false_alarm = ifelse(!is.na(response_time) & is.na(time_adjustment), 1, NA)) %>%
-  # Anything that is not a hit, miss, or false alarm, then it is a correct rejection, this is different from the SPOLI JADD manuscript and might be more accurate given the total number of distractions being 264
+  # Anything that is not a hit, miss, or false alarm, then it is a correct rejection.
   dplyr::mutate(correct_rejection = ifelse(is.na(hit) & is.na(miss) & is.na(false_alarm), 1, NA)) %>%
   filter(Spreadsheet..stimuli != "silent.wav")
 
@@ -190,6 +173,10 @@ ssl_rt_results <- ssl_rt_results %>%
 result <- ssl_rt_results %>%
   distinct(Participant.Public.ID, .keep_all = TRUE) %>%
   select(Participant.Public.ID, scaled_rt_slope, mean_rt)
+
+^^#produces final scaled rt slope and mean rt for each participant #
+
+## write.csv(result, "File_name")
 
 ```
 
@@ -226,7 +213,6 @@ ssl_prime <- cbind(ssl_prime, auto_dprime$dprime)
 ssl_aprime <- auto_dprime$aprime
 ssl_prime <- cbind(ssl_prime, ssl_aprime)
 
-##Calculating aprime and dprime (GOOD)
 
 #comparing manual dprime and auto dprime to confirm it is TRUE. (GOOD)
 identical(ssl_prime$d_prime, ssl_prime$`auto_dprime$dprime`)
@@ -234,9 +220,9 @@ identical(ssl_prime$d_prime, ssl_prime$`auto_dprime$dprime`)
 library(dplyr)
 
 ssl_prime %>%  
-  dplyr::select(Participant.Public.ID, randomiser.wx21, hit_n, ssl_aprime) %>%
+  dplyr::select(Participant.Public.ID, hit_n, ssl_aprime) %>%
   distinct(.) %>%
-  group_by(randomiser.wx21) %>%
+  group_by(Participant.Public.ID) %>%
   dplyr::summarise(
     mean_hit_trial = mean(hit_n),
     sd = sd(hit_n),
@@ -247,12 +233,101 @@ ssl_prime %>%
     lower_ci = mean_hit_trial - qt(1 - (0.05 / 2), n - 1) * se,
     upper_ci = mean_hit_trial + qt(1 - (0.05 / 2), n - 1) * se
   ) %>%
-  dplyr::select(randomiser.wx21, mean_hit_trial, lower_ci, upper_ci) %>%
+  dplyr::select(mean_hit_trial, lower_ci, upper_ci) %>%
   dplyr::mutate(across(where(is.numeric), round, 2)) %>%
   dplyr::mutate(hit_rate = paste0(mean_hit_trial, " [", lower_ci, ", ", upper_ci, "]")) 
 
 print(ssl_prime)
 
+##SSL_prime df provides hit rate and prime scores
+
+```
+###Test Phase (2afc) Data Cleaning
+```{r}
+ssl_acc <-
+  ssl %>%
+  filter(Display == "2afc_screen") %>%
+  filter(Response.Type == "response") %>%
+  dplyr::select(Participant.Public.ID, Event.Index, Trial.Number, Response, Spreadsheet..answer_key) %>%
+  dplyr::mutate(Event.Index = as.numeric(as.character(Event.Index))) %>%
+  arrange(Participant.Public.ID, Event.Index, Trial.Number) %>%
+  dplyr::mutate(Response = as.numeric(as.character(Response)),
+                Spreadsheet..answer_key = as.numeric(as.character(Spreadsheet..answer_key))) %>%
+  # group_by(Participant.Public.ID) %>% # Check everyone has 32 trials
+  # dplyr::summarise(n = n()) %>%
+  # filter(n != 32) %>%
+  dplyr::mutate(accuracy = ifelse(Response == Spreadsheet..answer_key, 1, 0))
+
+# Prep attended vs. unattended triplet accuracy analysis 
+# Get all the test phase stimuli first and prep for this analysis
+test_phase <- 
+  ssl %>%
+  filter(Display == "test_phase") %>%
+  dplyr::select(Participant.Public.ID, Event.Index, Trial.Number, Spreadsheet..stimuli) %>%
+  dplyr::mutate(Spreadsheet..stimuli= as.character(Spreadsheet..stimuli),
+                Event.Index = as.numeric(as.character(Event.Index))) %>%
+  arrange(Participant.Public.ID, Event.Index) %>%
+  filter(Spreadsheet..stimuli != "silent.wav") %>%
+  filter(str_detect(Spreadsheet..stimuli, "wav")) %>%
+  dplyr::select(-one_of("Event.Index")) %>%
+  distinct_at(., vars(Participant.Public.ID,Trial.Number, Spreadsheet..stimuli), .keep_all = T) %>%
+  # group_by(Participant.Public.ID) %>% # Check the number of stimuli for every participant
+  # dplyr::summarise(n = n()) %>%
+  # filter(n != 32*6)
+  group_by(Participant.Public.ID) %>%
+  dplyr::mutate(trial_number = rep(1:32, each = 6)) %>% # Add in test phase trial number, in total there are 32 trials, each trial contains 6 stimuli
+  group_by(Participant.Public.ID, trial_number) %>%  
+  dplyr::mutate(triplet_order = rep(1:2, each = 3)) # Add in triplet order, so that we can figure out which triplet is the correct answer later
 ```
 
+```{r}
+# Reformat the dataframe that contains the target stimulus
+sslTarget <- 
+  sslTarget %>%
+  dplyr::mutate(target = as.character(target)) %>%
+  dplyr::select(Participant.Public.ID, target)
 
+# Match the test phase stimuli with the target stimulus for each participant
+test_phase <- merge(test_phase, sslTarget, by = "Participant.Public.ID", all.x = T)
+
+# Get the answer keys for the test phase
+ssl_answer <- 
+  ssl_acc %>%  
+  arrange(Participant.Public.ID, Event.Index, Trial.Number) %>%
+  dplyr::select(Participant.Public.ID, Trial.Number, Spreadsheet..answer_key)
+
+# Match the test phase stimuli with the test phase answer keys for each participant
+test_phase <- merge(test_phase, ssl_answer,  by.x = c("Participant.Public.ID", "trial_number"), by.y = c("Participant.Public.ID", "Trial.Number"), all.x = T)
+
+# Now extract the attended triplets and the trial number of the attended triplets
+test_phase_trial <-
+  test_phase %>%
+  dplyr::mutate(target_triplet = ifelse(Spreadsheet..stimuli == target, 1, NA)) %>%
+  filter(target_triplet == 1) %>% # Select all triplets that contain the target stimulus. These still includes foil triplets
+  filter(triplet_order == Spreadsheet..answer_key) %>% # Select only the non-foil triplets. These will just be the triplets that contain the target stimulus.
+  dplyr::select(Participant.Public.ID, trial_number, target_triplet) %>%
+  distinct_at(., vars(Participant.Public.ID, trial_number, target_triplet), .keep_all = T) # This is unnecessary but just in case there were duplicated rows created during the merging process above
+
+# Now, we will match the SSL accuracy dataframe with the attended triplet using the test phase trial number
+ssl_acc <- 
+  merge(ssl_acc, test_phase_trial, by.x = c("Participant.Public.ID", "Trial.Number"), by.y = c("Participant.Public.ID", "trial_number"), all.x = T)
+
+ssl_acc %>%
+  arrange(Participant.Public.ID) %>%
+  group_by(Participant.Public.ID) %>%
+  dplyr::summarise(acc= mean(accuracy), n = n())
+
+
+```
+
+##Provides accuracy for attended and unattended triplets
+```{r}
+ssl_accP <-
+  ssl_acc %>%  
+  dplyr::mutate(target_triplet = ifelse(is.na(target_triplet), "Unattended Triplets", target_triplet),
+                target_triplet = ifelse(target_triplet == 1, "Attended Triplets", "Unattended Triplets")) %>%
+  dplyr::select(Participant.Public.ID, target_triplet, accuracy) %>%
+  group_by(Participant.Public.ID, target_triplet) %>%
+  dplyr::summarise(mean_acc = sum(accuracy, na.rm = TRUE)/n())
+
+```
