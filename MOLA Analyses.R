@@ -4,7 +4,7 @@
 #
 #################################
 
-
+######## ALL BLAST ANALYSES ##################################
 # BLAST Analyses - RT Slope (ASD vs. NT vs. Chance) ----------------------------------------
 # Load required libraries
 library(dplyr)
@@ -15,7 +15,7 @@ library(tidyr)
 blast_data <- read.csv("/Users/ciriello.a/Blast Data/Matched_BLAST.csv")
 
 # Calculate means by group for scaled RT slope
-slope_means_child <- data %>%
+slope_means_child <- blast_data %>%
   group_by(group) %>%
   summarise(
     mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
@@ -31,22 +31,18 @@ print(slope_means_child)
 # Perform statistical tests
 # Independent samples t-test
 print("\nIndependent samples t-test:")
-ttest_result <- t.test(scaled_rt_slope ~ group, data = data)
+ttest_result <- t.test(scaled_rt_slope ~ group, data = blast_data)
 print(ttest_result)
-
-# First, check the unique values in key columns to ensure correct filtering
-print("\nUnique values in group column:")
-print(unique(data$group))
 
 # Check sample sizes for each group
 print("\nSample sizes for each group:")
-sample_sizes <- data %>%
+sample_sizes <- blast_data %>%
   group_by(group) %>%
   summarise(n = n(), .groups = "drop")
 print(sample_sizes)
 
 # Get the actual unique values from the data
-group_vals <- unique(data$group)
+group_vals <- unique(blast_data$group)
 
 # Use the actual values from your data
 asd_group <- group_vals[grep("ASD", group_vals, ignore.case = TRUE)][1]
@@ -56,8 +52,8 @@ print(paste("\nUsing ASD group:", asd_group))
 print(paste("Using TD group:", td_group))
 
 # Extract data for each group
-asd_slopes <- data %>% filter(group == asd_group) %>% pull(scaled_rt_slope)
-td_slopes <- data %>% filter(group == td_group) %>% pull(scaled_rt_slope)
+asd_slopes <- blast_data %>% filter(group == asd_group) %>% pull(scaled_rt_slope)
+td_slopes <- blast_data %>% filter(group == td_group) %>% pull(scaled_rt_slope)
 
 # Additional statistics
 print("\nDescriptive statistics:")
@@ -71,41 +67,18 @@ cohens_d <- (mean(asd_slopes, na.rm = TRUE) - mean(td_slopes, na.rm = TRUE)) /
   sqrt((var(asd_slopes, na.rm = TRUE) + var(td_slopes, na.rm = TRUE)) / 2)
 print(paste("\nCohen's d effect size:", round(cohens_d, 3)))
 
-# Create the plot matching your style
-slope_plot <- ggplot(slope_means, aes(x = group, y = mean_slope, fill = group)) +
-  geom_col(width = 0.6, alpha = 0.8) +
-  geom_errorbar(aes(ymin = mean_slope - se_slope,
-                    ymax = mean_slope + se_slope),
-                width = 0.1, size = 1) +
-  scale_fill_manual(values = c("ASD" = "#FDB8B8",
-                               "TD" = "#9FDEE0")) +
-  geom_hline(yintercept = 0, linetype = "dashed", color = "black", size = 1) +
-  labs(
-    title = "",
-    x = "Group",
-    y = "Scaled RT Slope",
-    fill = "Group"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.text.x = element_text(size = 10),
-    axis.title = element_text(size = 12),
-    legend.title = element_text(size = 11),
-    legend.text = element_text(size = 10),
-    panel.grid.minor = element_blank()
-  )
+# Mean RT comparison
+print("\nMean Reaction Time: Group Comparison")
+rt_test <- t.test(mean_rt ~ group, data = blast_data)
+print(rt_test)
 
-print(slope_plot)
+# Hit Rate comparison
+print("\nHit Rate: Group Comparison")
+hit_rate_test <- t.test(hit_rate ~ group, data = blast_data)
+print(hit_rate_test)
 
-# Save the plot
-ggsave("scaled_rt_slope_comparison.png", slope_plot, width = 8, height = 6, dpi = 300)
-
-# Create boxplot for distribution
-
-# Create boxplot matching the reference image
-# Create boxplot matching the reference image
 # Create bar plot with outlines
-slope_barplot <- ggplot(data, aes(x = group, y = scaled_rt_slope, fill = group)) +
+slope_barplot <- ggplot(blast_data, aes(x = group, y = scaled_rt_slope, fill = group)) +
   stat_summary(fun = mean, geom = "bar", width = 0.6, alpha = 0.8, 
                color = "black", linewidth = 0.5) +
   stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
@@ -133,29 +106,8 @@ slope_barplot <- ggplot(data, aes(x = group, y = scaled_rt_slope, fill = group))
 
 print(slope_barplot)
 
-library(dplyr)
-library(broom)
-
-# Test for each group and get tidy output
-adult_data %>%
-  group_by(group) %>%
-  summarise(
-    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
-    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
-    n = sum(!is.na(scaled_rt_slope)),
-    t_statistic = mean(scaled_rt_slope, na.rm = TRUE) / (sd(scaled_rt_slope, na.rm = TRUE) / sqrt(n)),
-    df = n - 1,
-    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE)
-  )
-
-
-
-
-
-
-
-
-
+# Save the plot
+##ggsave("scaled_rt_slope_comparison.png", slope_barplot, width = 8, height = 6, dpi = 300)
 
 # Blast Analyses - 2AFC Combined (ASD vs. NT vs. Chance -------------------
 
@@ -166,23 +118,14 @@ library(readr)
 library(tidyr)
 
 # Read the data
-
 # blast_data <- read.csv("/Users/ciriello.a/Blast Data/Matched_BLAST.csv")
 
 library(dplyr)
 
-data <- data %>%
+blast_data <- blast_data %>%
   filter(hit_rate >= 10)
 
 # write.csv(data, "/Users/ciriello.a/Blast Data/Matched_BLAST.csv")
-
-# Check the structure of the data
-print("Data structure:")
-str(data)
-
-# Check unique values in group column
-print("\nUnique values in group column:")
-print(unique(data$group))
 
 # Calculate means by group for key variables
 group_means <- blast_data %>%
@@ -214,19 +157,21 @@ print("\nSubject Correctness: Group Comparison")
 subj_corr_test <- t.test(subj_corr ~ group, data = blast_data)
 print(subj_corr_test)
 
-# Mean RT comparison
-print("\nMean Reaction Time: Group Comparison")
-rt_test <- t.test(mean_rt ~ group, data = data)
-print(rt_test)
+# Test for each group if accuracy differs from chance (0.5)
+blast_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_acc = mean(subj_corr, na.rm = TRUE),
+    sd_acc = sd(subj_corr, na.rm = TRUE),
+    n = sum(!is.na(subj_corr)),
+    t_statistic = (mean_acc - 0.5) / (sd_acc / sqrt(n)),  # Changed: subtract 0.5
+    df = n - 1,
+    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE),
+    sig = ifelse(p_value < 0.05, "***", "ns")
+  )
 
-# Hit Rate comparison
-print("\nHit Rate: Group Comparison")
-hit_rate_test <- t.test(hit_rate ~ group, data = data)
-print(hit_rate_test)
-
-# Create visualization for Subject Correctness
 # Create visualization for Subject Correctness with individual data points
-child_plot_offline <- ggplot(group_means, aes(x = group, y = mean_subj_corr, fill = group)) +
+blast_accuracy_plot <- ggplot(group_means, aes(x = group, y = mean_subj_corr, fill = group)) +
   # Add individual data points first (so they appear behind the bars)
   geom_jitter(data = blast_data,  # Use your original data frame here
               aes(x = group, y = subj_corr),
@@ -257,61 +202,11 @@ child_plot_offline <- ggplot(group_means, aes(x = group, y = mean_subj_corr, fil
   ) +
   ylim(0, 1)
 
-print(child_plot_offline)
-ggsave("subj_correctness_comparison.png", plot_subj_corr, width = 8, height = 6, dpi = 300)
 
-# Create visualization for Hit Rate
-plot_hit_rate <- ggplot(group_means, aes(x = group, y = mean_hit_rate, fill = group)) +
-  geom_col(width = 0.6, alpha = 0.8) +
-  geom_errorbar(aes(ymin = mean_hit_rate - se_hit_rate,
-                    ymax = mean_hit_rate + se_hit_rate),
-                width = 0.2, size = 1) +
-  scale_fill_manual(values = c("ASD" = "#FDB8B8", "TD" = "#9FDEE0")) +
-  labs(
-    title = "Hit Rate by Group",
-    x = "Group",
-    y = "Mean Hit Rate",
-    fill = "Group"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.text.x = element_text(size = 12),
-    axis.title = element_text(size = 12),
-    legend.title = element_text(size = 11),
-    legend.text = element_text(size = 10),
-    panel.grid.minor = element_blank()
-  )
-
-print(plot_hit_rate)
-ggsave("hit_rate_comparison.png", plot_hit_rate, width = 8, height = 6, dpi = 300)
-
-# Create visualization for Mean RT
-plot_rt <- ggplot(group_means, aes(x = group, y = mean_rt, fill = group)) +
-  geom_col(width = 0.6, alpha = 0.8) +
-  geom_errorbar(aes(ymin = mean_rt - se_rt,
-                    ymax = mean_rt + se_rt),
-                width = 0.2, size = 1) +
-  scale_fill_manual(values = c("ASD" = "#FDB8B8", "TD" = "#9FDEE0")) +
-  labs(
-    title = "Mean Reaction Time by Group",
-    x = "Group",
-    y = "Mean Reaction Time (ms)",
-    fill = "Group"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.text.x = element_text(size = 12),
-    axis.title = element_text(size = 12),
-    legend.title = element_text(size = 11),
-    legend.text = element_text(size = 10),
-    panel.grid.minor = element_blank()
-  )
-
-print(plot_rt)
-ggsave("reaction_time_comparison.png", plot_rt, width = 8, height = 6, dpi = 300)
+ggsave("subj_correctness_comparison.png", blast_accuracy_plot, width = 8, height = 6, dpi = 300)
 
 # Summary statistics table
-summary_table <- data %>%
+summary_table <- blast_data %>%
   group_by(group) %>%
   summarise(
     N = n(),
@@ -319,38 +214,11 @@ summary_table <- data %>%
     Age_SD = sd(age_numeric, na.rm = TRUE),
     SubjCorr_Mean = mean(subj_corr, na.rm = TRUE),
     SubjCorr_SD = sd(subj_corr, na.rm = TRUE),
-    HitRate_Mean = mean(hit_rate, na.rm = TRUE),
-    HitRate_SD = sd(hit_rate, na.rm = TRUE),
-    RT_Mean = mean(mean_rt, na.rm = TRUE),
-    RT_SD = sd(mean_rt, na.rm = TRUE),
     .groups = "drop"
   )
 
 print("\nSummary Statistics Table:")
 print(summary_table)
-
-mean_age <- mean(data$age_numeric)
-sd_age <- sd(data$age_numeric)
-print(mean_age)
-print(sd_age)
-library(dplyr)
-library(broom)
-
-# Test for each group if accuracy differs from chance (0.5)
-blast_data %>%
-  group_by(group) %>%
-  summarise(
-    mean_acc = mean(subj_corr, na.rm = TRUE),
-    sd_acc = sd(subj_corr, na.rm = TRUE),
-    n = sum(!is.na(subj_corr)),
-    t_statistic = (mean_acc - 0.5) / (sd_acc / sqrt(n)),  # Changed: subtract 0.5
-    df = n - 1,
-    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE),
-    sig = ifelse(p_value < 0.05, "***", "ns")
-  )
-
-
-
 
 
 # Blast Analyses - 2AFC by Triplet Type -----------------------------------
@@ -414,6 +282,8 @@ child_anova <- aov(accuracy ~ group * trial_type + Error(ID/trial_type),
 print(summary(child_anova))
 
 
+
+######## ALL CALLS SL ANALYSES ###############################
 # CALLS Analyses - RT Slope (ASD vs. NT vs. Chance)----------------------------------------
 # Load required libraries
 library(dplyr)
@@ -423,13 +293,13 @@ library(tidyr)
 library(dplyr)
 library(stringr)
 
-adult_data <- read.csv("/Users/ciriello.a/All MOLA Data.csv")
+adult_data <- read.csv("/Users/ciriello.a/Blast Data/calls_blast_sl_beh.csv")
 
 adult_data <- adult_data %>%
   filter(str_detect(ID, "CALLS"))
 
 # Calculate means by group for scaled RT slope
-slope_means_adult <- adult_data_scaled %>%
+slope_means_adult <- adult_data %>%
   group_by(group) %>%
   summarise(
     mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
@@ -451,17 +321,6 @@ print(ttest_result)
 print("\nOne-sample t-test against zero:")
 ttest_result <- t.test(adult_data_scaled$scaled_rt_slope[adult_data_scaled$group == "TD"], mu = 0)
 print(ttest_result)
-
-# First, check the unique values in key columns to ensure correct filtering
-print("\nUnique values in group column:")
-print(unique(adult_data$group))
-
-# Check sample sizes for each group
-print("\nSample sizes for each group:")
-sample_sizes <- adult_data %>%
-  group_by(group) %>%
-  summarise(n = n(), .groups = "drop")
-print(sample_sizes)
 
 # Get the actual unique values from the adult_data
 group_vals <- unique(adult_data$group)
@@ -489,39 +348,6 @@ cohens_d <- (mean(asd_slopes, na.rm = TRUE) - mean(td_slopes, na.rm = TRUE)) /
   sqrt((var(asd_slopes, na.rm = TRUE) + var(td_slopes, na.rm = TRUE)) / 2)
 print(paste("\nCohen's d effect size:", round(cohens_d, 3)))
 
-# Create the plot matching your style
-slope_plot <- ggplot(slope_means_adult, aes(x = group, y = mean_slope, fill = group)) +
-  geom_col(width = 0.6, alpha = 0.8) +
-  geom_errorbar(aes(ymin = mean_slope - se_slope,
-                    ymax = mean_slope + se_slope),
-                width = 0.2, size = 1) +
-  scale_fill_manual(values = c("ASD" = "#FDB8B8",
-                               "TD" = "#9FDEE0")) +
-  geom_hline(yintercept = 0, linetype = "dashed", color = "black", size = 1) +
-  labs(
-    title = "",
-    x = "Group",
-    y = "Scaled RT Slope",
-    fill = "Group"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.text.x = element_text(size = 10),
-    axis.title = element_text(size = 12),
-    legend.title = element_text(size = 11),
-    legend.text = element_text(size = 10),
-    panel.grid.minor = element_blank()
-  )
-
-print(slope_plot)
-
-# Save the plot
-ggsave("scaled_rt_slope_comparison.png", slope_plot, width = 8, height = 6, dpi = 300)
-
-# Create boxplot for distribution
-
-# Create boxplot matching the reference image
-# Create boxplot matching the reference image
 # Create bar plot with outlines
 slope_barplot <- ggplot(adult_data, aes(x = group, y = scaled_rt_slope, fill = group)) +
   stat_summary(fun = mean, geom = "bar", width = 0.6, alpha = 0.8, 
@@ -529,12 +355,12 @@ slope_barplot <- ggplot(adult_data, aes(x = group, y = scaled_rt_slope, fill = g
   stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
   geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "gray50") +
   scale_fill_manual(values = c("ASD" = "#CAB7E3",
-                               "TD" = "#FCEBA0")) +
+                               "NT" = "#FCEBA0")) +
   scale_x_discrete(labels = c("ASD" = "ASD", "TD" = "NT")) +
   scale_y_continuous(limits = c(-0.025, 0.025)) +
   geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 1) +
   labs(
-    title = "ASD and NT adults",
+    title = "ASD and NT Children",
     x = "",
     y = "Scaled Reaction Time Slope"
   ) +
@@ -550,22 +376,8 @@ slope_barplot <- ggplot(adult_data, aes(x = group, y = scaled_rt_slope, fill = g
   )
 
 print(slope_barplot)
-
-library(dplyr)
-library(broom)
-
-# Test for each group and get tidy output
-adult_data %>%
-  group_by(group) %>%
-  summarise(
-    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
-    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
-    n = sum(!is.na(scaled_rt_slope)),
-    t_statistic = mean(scaled_rt_slope, na.rm = TRUE) / (sd(scaled_rt_slope, na.rm = TRUE) / sqrt(n)),
-    df = n - 1,
-    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE)
-  )
-
+# Save the plot
+## ggsave("scaled_rt_slope_comparison.png", slope_plot, width = 8, height = 6, dpi = 300)
 
 # CALLS Analyses - 2AFC Combined (ASD vs. NT vs. Chance -------------------
 
@@ -769,65 +581,6 @@ print(summary(adult_anova))
 
 
 
-# #CALLS Analyses - 2AFC By Triplet Type Children -------------------------
-
-# Reshape data to long format for target vs nontarget comparison
-# Calculate means and SEs by group and trial type
-blast_summary <- blast_long %>%
-  group_by(group, trial_type) %>%
-  summarise(
-    mean_acc = mean(accuracy, na.rm = TRUE),
-    sd_acc = sd(accuracy, na.rm = TRUE),
-    n = sum(!is.na(accuracy)),
-    se_acc = sd_acc / sqrt(n),
-    .groups = "drop"
-  )
-
-print("\n\n=== CHILDREN: Summary Statistics ===")
-print(blast_summary)
-
-# T-tests for children
-print("\n=== CHILDREN: Statistical Tests ===")
-
-# 1. Within ASD: target vs nontarget
-print("\n1. ASD childrens: Target vs Nontarget")
-asd_blast_target <- blast_data %>% filter(group == "ASD") %>% pull(target)
-asd_blast_nontarget <- blast_data %>% filter(group == "ASD") %>% pull(nontarget)
-asd_blast_test <- t.test(asd_blast_target, asd_blast_nontarget, paired = TRUE)
-print(asd_blast_test)
-
-asd_target_chance <- t.test(asd_blast_target, mu = 0.5)
-print(asd_target_chance)
-asd_nontarget_chance <- t.test(asd_blast_nontarget, mu = 0.5)
-print(asd_nontarget_chance)
-
-# 2. Within NT: target vs nontarget
-print("\n2. NT childrens: Target vs Nontarget")
-nt_blast_target <- blast_data %>% filter(group == "TD") %>% pull(target)
-nt_blast_nontarget <- blast_data %>% filter(group == "TD") %>% pull(nontarget)
-nt_blast_test <- t.test(nt_blast_target, nt_blast_nontarget, paired = TRUE)
-print(nt_blast_test)
-
-nt_target_chance <- t.test(nt_blast_target, mu = 0.5)
-print(nt_target_chance)
-nt_nontarget_chance <- t.test(nt_blast_nontarget, mu = 0.5)
-print(nt_nontarget_chance)
-
-# 3. Between groups for target accuracy
-print("\n3. ASD vs NT childrens: Target Accuracy")
-child_target_test <- t.test(target ~ group, data = blast_data)
-print(child_target_test)
-
-# 4. Between groups for nontarget accuracy
-print("\n4. ASD vs NT childrens: Nontarget Accuracy")
-child_nontarget_test <- t.test(nontarget ~ group, data = blast_data)
-print(child_nontarget_test)
-
-# 5. Interaction: 2x2 repeated measures ANOVA
-print("\n5. childrens: Group × Trial Type Interaction")
-adult_anova <- aov(accuracy ~ group * trial_type + Error(ID/trial_type), 
-                   data = adult_long)
-print(summary(adult_anova))
 
 
 # Linear Regression Models ------------------------------------------------
@@ -1241,10 +994,63 @@ results <- data.frame(
 )
 print(results, row.names = FALSE)
 
-##ignore
-
 
 # Hit Rate T-tests --------------------------------------------------------
 
 t.test(hit_rate ~ group, data = adult_data)
 t.test(hit_rate ~ group, data = child_data)
+
+
+
+
+##Additional Stats
+
+# Create visualization for Hit Rate
+plot_hit_rate <- ggplot(group_means, aes(x = group, y = mean_hit_rate, fill = group)) +
+  geom_col(width = 0.6, alpha = 0.8) +
+  geom_errorbar(aes(ymin = mean_hit_rate - se_hit_rate,
+                    ymax = mean_hit_rate + se_hit_rate),
+                width = 0.2, size = 1) +
+  scale_fill_manual(values = c("ASD" = "#FDB8B8", "TD" = "#9FDEE0")) +
+  labs(
+    title = "Hit Rate by Group",
+    x = "Group",
+    y = "Mean Hit Rate",
+    fill = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    panel.grid.minor = element_blank()
+  )
+
+print(plot_hit_rate)
+ggsave("hit_rate_comparison.png", plot_hit_rate, width = 8, height = 6, dpi = 300)
+
+# Create visualization for Mean RT
+plot_rt <- ggplot(group_means, aes(x = group, y = mean_rt, fill = group)) +
+  geom_col(width = 0.6, alpha = 0.8) +
+  geom_errorbar(aes(ymin = mean_rt - se_rt,
+                    ymax = mean_rt + se_rt),
+                width = 0.2, size = 1) +
+  scale_fill_manual(values = c("ASD" = "#FDB8B8", "TD" = "#9FDEE0")) +
+  labs(
+    title = "Mean Reaction Time by Group",
+    x = "Group",
+    y = "Mean Reaction Time (ms)",
+    fill = "Group"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    panel.grid.minor = element_blank()
+  )
+
+print(plot_rt)
+ggsave("reaction_time_comparison.png", plot_rt, width = 8, height = 6, dpi = 300)
