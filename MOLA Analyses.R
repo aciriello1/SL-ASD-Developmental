@@ -389,9 +389,6 @@ library(tidyr)
 
 # Read the data
 
-# blast_data <- read.csv("/Users/ciriello.a/Blast Data/Matched_BLAST.csv")
-
-
 # Check the structure of the data
 print("Data structure:")
 str(data)
@@ -539,6 +536,11 @@ print(adult_summary)
 # T-tests for adults
 print("\n=== ADULTS: Statistical Tests ===")
 
+# Age x SL performance correlations
+
+cor.test(adult_data$age_numeric, adult_data$scaled_rt_slope, method = "spearman")
+cor.test(adult_data$age_numeric, adult_data$subj_corr, method = "spearman")
+
 # 1. Within ASD: target vs nontarget
 print("\n1. ASD Adults: Target vs Nontarget")
 asd_adult_target <- adult_data %>% filter(group == "ASD") %>% pull(target)
@@ -586,7 +588,8 @@ print(summary(adult_anova))
 # Linear Regression Models ------------------------------------------------
 
 ---AGE x DIAGNOSIS---
-model_2afc <- lm(subj_corr ~ Age_Group * diagnosis, data = mola_data)
+model_2afc <- lm(subj_corr ~ Age_Group * group, data = mola_data)
+summary(model_2afc)
 
 model_rt <- lm(scaled_rt_slope ~ Age_Group * diagnosis, data = mola_data)
 
@@ -1003,7 +1006,7 @@ t.test(hit_rate ~ group, data = child_data)
 
 
 
-##Additional Stats
+##Additional Stats & Plots
 
 # Create visualization for Hit Rate
 plot_hit_rate <- ggplot(group_means, aes(x = group, y = mean_hit_rate, fill = group)) +
