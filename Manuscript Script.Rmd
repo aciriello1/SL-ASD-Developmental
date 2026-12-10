@@ -752,6 +752,7 @@ ggsave("adult_barplot_offline.png", adult_plot_offline, width = 8, height = 6, d
 
 ```
 ```{r - Figure 5}
+## figure 5 script
 target_lang_adult <- adult_long %>%
   filter(trial_type == "target") %>%
   ggplot(aes(x = wj_fluency, y = accuracy, color = group)) +
