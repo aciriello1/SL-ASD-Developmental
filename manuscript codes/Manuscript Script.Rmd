@@ -1,0 +1,863 @@
+---
+title: "Manuscript Analyses - CALLS/Blast"
+author: "Anna Ciriello"
+date: "2026-08-25"
+output: html_document:
+  toc: true
+  toc_float: true
+  code_folding: show
+
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(emmeans)
+library(patchwork)
+library(broom)
+library(knitr)
+library(kableExtra)
+library(stringr)
+```
+
+# Data Loading and Cleaning
+```{r load-data}
+all_data <- read.csv("calls_blast_sl_beh.csv")
+#Use NT as reference
+all_data$group <- relevel(factor(all_data$group), ref = "NT")
+
+child_data <- all_data %>%
+  filter(str_detect(Age_Group, "Child"))
+adult_data <- all_data %>%
+  filter(str_detect(ID, "CALLS"))
+control_data <- read.csv(here("data", "calls-ASD_t2l-NT.csv"))
+
+child_data <- child_data %>% mutate(group = recode(group, "TD" = "NT"))
+adult_data$group <- relevel(factor(adult_data$group), ref = "NT")
+adult_long$group <- relevel(factor(adult_long$group), ref = "NT")
+adult_long$trial_type <- relevel(factor(adult_long$trial_type), ref = "nontarget")
+
+child_data$group <- relevel(factor(child_data$group), ref = "NT")
+child_long$trial_type <- relevel(factor(child_long$trial_type), ref = "nontarget")
+child_long$group <- relevel(factor(child_long$group), ref = "NT")
+
+data_long <- all_data %>%
+  select(ID, group, target, nontarget, scaled_rt_slope, subj_corr, Age_Group, wj_fluency, rsr1_std, age_numeric, Gender) %>%
+  pivot_longer(cols = c(target, nontarget),
+               names_to = "trial_type",
+               values_to = "accuracy")
+```
+
+# Table 1: Demographics 
+```{r table1 - children}
+library(dplyr)
+library(knitr)
+library(kableExtra)
+
+# Get sample sizes
+sample_info <- blast_data %>%
+  group_by(group) %>%
+  summarise(n_total = n())
+
+# Extract values for each group
+nt_n <- sample_info$n_total[sample_info$group == "TD"]
+asd_n <- sample_info$n_total[sample_info$group == "ASD"]
+
+# Calculate mean (SD) for each variable
+nt_age <- blast_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(age_numeric, na.rm = TRUE), 1), 
+                            " (", round(sd(age_numeric, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_age <- blast_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(age_numeric, na.rm = TRUE), 1), 
+                            " (", round(sd(age_numeric, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+nt_rsr1 <- blast_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(rsr1_std, na.rm = TRUE), 1), 
+                            " (", round(sd(rsr1_std, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_rsr1 <- blast_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(rsr1_std, na.rm = TRUE), 1), 
+                            " (", round(sd(rsr1_std, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+nt_scq <- blast_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(scq_total, na.rm = TRUE), 1), 
+                            " (", round(sd(scq_total, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_scq <- blast_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(scq_total, na.rm = TRUE), 1), 
+                            " (", round(sd(scq_total, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+# Run t-tests
+age_p <- t.test(age_numeric ~ group, data = blast_data)$p.value
+rsr1_p <- t.test(rsr1_std ~ group, data = blast_data)$p.value
+scq_p <- t.test(scq_total ~ group, data = blast_data)$p.value
+
+# Format p-values
+format_p <- function(p) {
+  if (p < 0.0001) return("<0.0001")
+  else return(round(p, 2))
+}
+
+# Create the table
+demographics_table <- data.frame(
+  Measure = c("Age (years)", "RSR1 Standard Score", "SCQ Total"),
+  NT = c(nt_age, nt_rsr1, nt_scq),
+  ASD = c(asd_age, asd_rsr1, asd_scq),
+  p_value = c(format_p(age_p), format_p(rsr1_p), format_p(scq_p))
+)
+
+# Create column names with sample info
+colnames(demographics_table) <- c(
+  "Measure",
+  paste0("TD n = ", nt_n),
+  paste0("ASD n = ", asd_n),
+  "p_value"
+)
+
+# Print the table
+kable(demographics_table, align = c("l", "c", "c", "c")) %>%
+  kable_styling(full_width = FALSE, position = "left")
+
+```
+```{r table1 - adults}
+
+## Adult Demographics Table
+
+sample_info <- adult_data %>%
+  group_by(group) %>%
+  summarise(n_total = n())
+
+# Extract values for each group
+nt_n <- sample_info$n_total[sample_info$group == "NT"]
+asd_n <- sample_info$n_total[sample_info$group == "ASD"]
+
+# Calculate mean (SD) for each variable
+nt_age <- adult_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(age_numeric, na.rm = TRUE), 1), 
+                            " (", round(sd(age_numeric, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_age <- adult_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(age_numeric, na.rm = TRUE), 1), 
+                            " (", round(sd(age_numeric, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+nt_wj <- adult_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(wj_fluency, na.rm = TRUE), 1), 
+                            " (", round(sd(wj_fluency, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_wj <- adult_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(wj_fluency, na.rm = TRUE), 1), 
+                            " (", round(sd(wj_fluency, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+nt_cati <- adult_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(cati_total, na.rm = TRUE), 1), 
+                            " (", round(sd(cati_total, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_cati <- adult_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(cati_total, na.rm = TRUE), 1), 
+                            " (", round(sd(cati_total, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+nt_celf <- adult_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(celf_fs, na.rm = TRUE), 1), 
+                            " (", round(sd(celf_fs, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_celf <- adult_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(celf_fs, na.rm = TRUE), 1), 
+                            " (", round(sd(celf_fs, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+nt_kbit <- adult_data %>% filter(group == "NT") %>% 
+  summarise(result = paste0(round(mean(kbit_std, na.rm = TRUE), 1), 
+                            " (", round(sd(kbit_std, na.rm = TRUE), 1), ")")) %>% pull(result)
+
+asd_kbit <- adult_data %>% filter(group == "ASD") %>% 
+  summarise(result = paste0(round(mean(kbit_std, na.rm = TRUE), 1), 
+                            " (", round(sd(kbit_std, na.rm = TRUE), 1), ")")) %>% pull(result)
+# Run t-tests
+age_p <- t.test(age_numeric ~ group, data = adult_data)$p.value
+wj_p <- t.test(wj_fluency ~ group, data = adult_data)$p.value
+cati_p <- t.test(cati_total ~ group, data = adult_data)$p.value
+celf_p <- t.test(celf_fs ~ group, data = adult_data)$p.value
+kbit_p <- t.test(kbit_std ~ group, data = adult_data)$p.value
+
+# Format p-values
+format_p <- function(p) {
+  if (p < 0.0001) return("<0.0001")
+  else return(round(p, 2))
+}
+
+# Create the table
+demographics_table <- data.frame(
+  Measure = c("Age (years)", "WJ Fluency Standard Score", "CATI Total", "KBIT Standard", "CELF Formulated Sentences"),
+  NT = c(nt_age, nt_wj, nt_cati, nt_kbit, nt_celf),
+  ASD = c(asd_age, asd_wj,asd_cati, asd_kbit, asd_celf),
+  p_value = c(format_p(age_p), format_p(wj_p), format_p(cati_p), format_p(kbit_p), format_p(celf_p))
+)
+
+# Create column names with sample info
+colnames(demographics_table) <- c(
+  "Measure",
+  paste0("TD n = ", nt_n),
+  paste0("ASD n = ", asd_n),
+  "p_value"
+)
+
+# Print the table
+kable(demographics_table, align = c("l", "c", "c", "c")) %>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+
+#Online Learning - Familiarization (Figure 3A/B & Table 2A)
+```{r - online chance children}
+
+# Calculate means by group for scaled RT slope
+slope_means_child <- blast_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    n = n(),
+    se_slope = sd_slope / sqrt(n),
+    .groups = "drop"
+  )
+
+print("Mean Scaled RT Slope by Group:")
+print(slope_means_child)
+
+# Perform statistical tests
+# Independent samples t-test
+print("\nIndependent samples t-test:")
+ttest_online_child <- t.test(scaled_rt_slope ~ group, data = blast_data)
+print(ttest_online_child)
+
+print("\nOne-sample t-test against zero:")
+ttest_online_child_ASD <- t.test(blast_data$scaled_rt_slope[blast_data$group == "ASD"], 
+                                 mu = 0, alternative = "less")
+print(ttest_online_child_ASD)
+ttest_online_child_NT <- t.test(blast_data$scaled_rt_slope[blast_data$group == "NT"],
+                                 mu = 0, alternative = "less")
+print(ttest_online_child_NT)
+
+```
+```{r - online chance adults}
+
+# Calculate means by group for scaled RT slope
+slope_means_adult <- adult_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
+    sd_slope = sd(scaled_rt_slope, na.rm = TRUE),
+    n = n(),
+    se_slope = sd_slope / sqrt(n),
+    .groups = "drop"
+  )
+
+print("Mean Scaled RT Slope by Group:")
+print(slope_means_adult)
+
+# Perform statistical tests
+# ASD vs NT
+print("\nIndependent samples t-test:")
+ttest_result_adult <- t.test(scaled_rt_slope ~ group, data = adult_data_scaled)
+print(ttest_result_adult)
+
+# Versus chance-level 
+print("\nOne-sample t-test against zero:")
+ttest_result_adult_ASD <- t.test(adult_data_scaled$scaled_rt_slope[adult_data_scaled$group == "ASD"],
+                                 mu = 0, alternative = "less")
+print(ttest_result_adult_ASD)
+ttest_result_adult_NT <- t.test(adult_data_scaled$scaled_rt_slope[adult_data_scaled$group == "TD"], mu = 0, alternative = "less")
+print(ttest_result_adult_NT)
+```
+```{r - age group x diagnosis}
+
+model_rt <- lm(scaled_rt_slope ~ Age_Group * group, data = all_data)
+summary(model_rt)
+
+# Diagnosis difference within each age
+diag_by_age <- emmeans(model_rt, ~ group | Age_Group)
+pairs(diag_by_age)
+
+#Age difference within each diagnosis
+age_by_diag <- emmeans(model_rt, ~ Age_Group | group)
+pairs(age_by_diag)
+
+#Full 2x2 interaction
+contrast(emmeans(model_rt, ~ Age_Group * group), interaction = "pairwise")
+```
+
+#Offline Learning (Figure 3C/D & Table 2B)
+```{r - offline chance children}
+
+blast_data <- blast_data %>%
+  filter(hit_rate >= 10)
+
+# Calculate means by group for key variables
+group_means <- blast_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_subj_corr = mean(subj_corr, na.rm = TRUE),
+    sd_subj_corr = sd(subj_corr, na.rm = TRUE),
+    mean_rt = mean(mean_rt, na.rm = TRUE),
+    sd_rt = sd(mean_rt, na.rm = TRUE),
+    mean_hit_rate = mean(hit_rate, na.rm = TRUE),
+    sd_hit_rate = sd(hit_rate, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    se_subj_corr = sd_subj_corr / sqrt(n),
+    se_rt = sd_rt / sqrt(n),
+    se_hit_rate = sd_hit_rate / sqrt(n)
+  )
+
+print("\nMean values by group:")
+print(group_means)
+
+# Perform t-tests for group comparisons
+print("\n=== T-TEST RESULTS ===")
+
+# Subject Correctness comparison
+print("\nSubject Correctness: Group Comparison")
+subj_corr_test <- t.test(subj_corr ~ group, data = blast_data)
+print(subj_corr_test)
+
+print("\nOne-sample t-test against zero:")
+ttest_result <- t.test(blast_data$subj_corr[blast_data$group == "NT"], mu = 0.5)
+print(ttest_result)
+ttest_result <- t.test(blast_data$subj_corr[blast_data$group == "ASD"], mu = 0.5)
+print(ttest_result)
+
+# Test for each group if accuracy differs from chance (0.5)
+blast_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_acc = mean(subj_corr, na.rm = TRUE),
+    sd_acc = sd(subj_corr, na.rm = TRUE),
+    n = sum(!is.na(subj_corr)),
+    t_statistic = (mean_acc - 0.5) / (sd_acc / sqrt(n)),  # Changed: subtract 0.5
+    df = n - 1,
+    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE),
+    sig = ifelse(p_value < 0.05, "***", "ns")
+  )
+```
+```{r - offline learning adults}
+# Calculate means by group for key variables
+group_means <- adult_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_subj_corr = mean(subj_corr, na.rm = TRUE),
+    sd_subj_corr = sd(subj_corr, na.rm = TRUE),
+    mean_rt = mean(mean_rt, na.rm = TRUE),
+    sd_rt = sd(mean_rt, na.rm = TRUE),
+    mean_hit_rate = mean(hit_rate, na.rm = TRUE),
+    sd_hit_rate = sd(hit_rate, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    se_subj_corr = sd_subj_corr / sqrt(n),
+    se_rt = sd_rt / sqrt(n),
+    se_hit_rate = sd_hit_rate / sqrt(n)
+  )
+
+print("\nMean values by group:")
+print(group_means)
+
+# Perform t-tests for group comparisons
+print("\n=== T-TEST RESULTS ===")
+
+# Subject Correctness comparison
+print("\nSubject Correctness: Group Comparison")
+subj_corr_test <- t.test(subj_corr ~ group, data = adult_data)
+print(subj_corr_test)
+
+print("\nOne-sample t-test against zero:")
+ttest_result1 <- t.test(adult_data$subj_corr[adult_data$group == "ASD"], mu = 0.5)
+print(ttest_result1)
+ttest_result2 <- t.test(adult_data$subj_corr[adult_data$group == "NT"], mu = 0.5)
+print(ttest_result2)
+
+adult_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_acc = mean(subj_corr, na.rm = TRUE),
+    sd_acc = sd(subj_corr, na.rm = TRUE),
+    n = sum(!is.na(subj_corr)),
+    t_statistic = (mean_acc - 0.5) / (sd_acc / sqrt(n)),  # Changed: subtract 0.5
+    df = n - 1,
+    p_value = 2 * pt(abs(t_statistic), df, lower.tail = FALSE),
+    sig = ifelse(p_value < 0.05, "***", "ns")
+  )
+```
+```{r - age group x diagnosis}
+
+library(emmeans)
+
+model_2afc <- lm(accuracy ~ Age_Group * group * trial_type, data = data_long)
+summary(model_2afc)
+
+# --- Diagnosis difference within each Age Group, averaged over trial_type ---
+diag_by_age <- emmeans(model_2afc, ~ group | Age_Group)
+pairs(diag_by_age)
+
+# --- Age Group difference within each Diagnosis, averaged over trial_type ---
+age_by_diag <- emmeans(model_2afc, ~ Age_Group | group)
+pairs(age_by_diag)
+
+# --- Full Age Group x Diagnosis interaction contrast, averaged over trial_type ---
+contrast(emmeans(model_2afc, ~ Age_Group * group), interaction = "pairwise")
+
+```
+
+#Attention Effects (Figure 6)
+```{r - children}
+# Reshape data to long format for target vs nontarget comparison
+child_long <- data_long %>%
+  filter(str_detect(ID, "blast|spoli"))
+
+# 1. Within ASD: target vs nontarget
+print("\n1. ASD Children: Target vs Nontarget")
+asd_child_target <- child_data %>% filter(group == "ASD") %>% pull(target)
+asd_child_nontarget <- child_data %>% filter(group == "ASD") %>% pull(nontarget)
+asd_child_test <- t.test(asd_child_target, asd_child_nontarget, paired = TRUE)
+print(asd_child_test)
+
+asd_target_chance <- t.test(asd_child_target, mu = 0.5)
+print(asd_target_chance)
+asd_nontarget_chance <- t.test(asd_child_nontarget, mu = 0.5)
+print(asd_nontarget_chance)
+
+# 2. Within NT: target vs nontarget
+print("\n2. NT Children: Target vs Nontarget")
+nt_child_target <- child_data %>% filter(group == "NT") %>% pull(target)
+nt_child_nontarget <- child_data %>% filter(group == "NT") %>% pull(nontarget)
+nt_child_test <- t.test(nt_child_target, nt_child_nontarget, paired = TRUE)
+print(nt_child_test)
+
+nt_target_chance <- t.test(nt_child_target, mu = 0.5)
+print(nt_target_chance)
+nt_nontarget_chance <- t.test(nt_child_nontarget, mu = 0.5)
+print(nt_nontarget_chance)
+
+# 3. Between groups for target accuracy
+print("\n3. ASD vs NT Children: Target Accuracy")
+child_target_test <- t.test(target ~ group, data = child_data)
+print(child_target_test)
+
+# 4. Between groups for nontarget accuracy
+print("\n4. ASD vs NT Children: Nontarget Accuracy")
+child_nontarget_test <- t.test(nontarget ~ group, data = child_data)
+print(child_nontarget_test)
+
+# 5. Interaction: 2x2 repeated measures ANOVA
+print("\n5. Children: Group × Trial Type Interaction")
+child_anova <- aov(accuracy ~ group * trial_type + Error(ID/trial_type), 
+                   data = child_long)
+print(summary(child_anova))
+```
+```{r - adults}
+
+#transform to long form
+adult_long <- data_long %>%
+  filter(str_detect(ID, "CALLS"))
+
+# Calculate means and SEs by group and trial type
+adult_summary <- adult_long %>%
+  group_by(group, trial_type) %>%
+  summarise(
+    mean_acc = mean(accuracy, na.rm = TRUE),
+    sd_acc = sd(accuracy, na.rm = TRUE),
+    n = sum(!is.na(accuracy)),
+    se_acc = sd_acc / sqrt(n),
+    .groups = "drop"
+  )
+
+print("\n\n=== ADULTS: Summary Statistics ===")
+print(adult_summary)
+
+# T-tests for adults
+print("\n=== ADULTS: Statistical Tests ===")
+
+# 1. Within ASD: target vs nontarget
+print("\n1. ASD Adults: Target vs Nontarget")
+asd_adult_target <- adult_data %>% filter(group == "ASD") %>% pull(target)
+asd_adult_nontarget <- adult_data %>% filter(group == "ASD") %>% pull(nontarget)
+asd_adult_test <- t.test(asd_adult_target, asd_adult_nontarget, paired = TRUE)
+print(asd_adult_test)
+
+asd_target_chance <- t.test(asd_adult_target, mu = 0.5)
+print(asd_target_chance)
+asd_nontarget_chance <- t.test(asd_adult_nontarget, mu = 0.5)
+print(asd_nontarget_chance)
+
+# 2. Within NT: target vs nontarget
+print("\n2. NT Adults: Target vs Nontarget")
+nt_adult_target <- adult_data %>% filter(group == "NT") %>% pull(target)
+nt_adult_nontarget <- adult_data %>% filter(group == "NT") %>% pull(nontarget)
+nt_adult_test <- t.test(nt_adult_target, nt_adult_nontarget, paired = TRUE)
+print(nt_adult_test)
+
+nt_target_chance <- t.test(nt_adult_target, mu = 0.5)
+print(nt_target_chance)
+nt_nontarget_chance <- t.test(nt_adult_nontarget, mu = 0.5)
+print(nt_nontarget_chance)
+
+# 3. Between groups for target accuracy
+print("\n3. ASD vs NT Adults: Target Accuracy")
+adult_target_test <- t.test(target ~ group, data = adult_data)
+print(adult_target_test)
+
+# 4. Between groups for nontarget accuracy
+print("\n4. ASD vs NT Adults: Nontarget Accuracy")
+adult_nontarget_test <- t.test(nontarget ~ group, data = adult_data)
+print(adult_nontarget_test)
+
+# 5. Interaction: 2x2 repeated measures ANOVA
+print("\n5. Adults: Group × Trial Type Interaction")
+adult_anova <- aov(accuracy ~ group * trial_type + Error(ID/trial_type), 
+                   data = adult_long)
+print(summary(adult_anova))
+```
+
+#Language Skills Predicting SL (Table 3)
+```{r - children}
+child_model_rt = lm(scaled_rt_slope ~ rsr1_std * group + age_numeric, data=child_data)
+summary(child_model_rt)
+
+child_model_2afc <- lm(accuracy ~ trial_type * group * rsr1_std + age_numeric, 
+                                data = child_long)
+summary(child_model_2afc)
+
+##Investigating 3-way interaction
+# Language-skill slope within each Triplet Type x Diagnosis cell
+lang_slopes_3way <- emtrends(child_model_2afc, ~ group | trial_type, var = "rsr1_std")
+test(lang_slopes_3way, null = 0)
+
+# Pairwise comparison of those slopes: does the language-diagnosis relationship 
+# differ by diagnosis, separately within attended and within unattended trials?
+pairs(lang_slopes_3way)
+
+```
+```{r - adults}
+adult_model1.0 = lm(scaled_rt_slope ~ wj_fluency * group + age_numeric, data=adult_data)
+summary(adult_model1.0)
+
+adult_model1.1 = lm(accuracy~ trial_type*group*wj_fluency + age_numeric, data=adult_long)
+summary(adult_model1.1)
+
+## investigating triplet type * language skills across diagnoses
+
+asd_att <- adult_long %>% filter(group == "ASD",
+                                          trial_type == "target")
+asd_unatt <- adult_long %>% filter(group == "ASD",
+                                        trial_type == "nontarget")
+nt_att <- adult_long %>% filter(group == "NT",
+                                       trial_type == "target")
+nt_unatt <- adult_long %>% filter(group == "NT",
+                                       trial_type == "nontarget")
+cor.test(attended$wj_fluency, attended$mean_acc)
+cor.test(unattended$wj_fluency, unattended$mean_acc)
+```
+
+#SL Skills Predicting Language (Table 4)
+```{r - children}
+child_model2 = lm(rsr1_std ~ target*group + nontarget*group + scaled_rt_slope*group + age_numeric, data=child_data)
+summary(child_model2)
+
+library(emmeans)
+
+# --- Diagnosis x RT Slope follow-up ---
+rt_slopes_lang <- emtrends(child_model2, ~ group, var = "scaled_rt_slope")
+test(rt_slopes_lang, null = 0)
+pairs(rt_slopes_lang)   # confirms the b=-662.64 interaction itself
+
+# Accuracy (Attended) x Diagnosis follow-up, using the same fitted model
+acc_attended_slopes <- emtrends(child_model2, ~ group, var = "target")
+test(acc_attended_slopes, null = 0)
+pairs(acc_attended_slopes)   # confirms the b=-86.62 interaction itself
+
+```
+```{r - adults}
+
+adult_model2 = lm(wj_fluency ~ target*group + nontarget*group + scaled_rt_slope*group +age_numeric +, data=adult_data)
+summary(adult_model2)
+
+```
+
+##Figures 
+```{r - Figure 3}
+
+group_means_child <- child_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_subj_corr = mean(subj_corr, na.rm = TRUE),
+    sd_subj_corr = sd(subj_corr, na.rm = TRUE),
+    mean_rt = mean(mean_rt, na.rm = TRUE),
+    sd_rt = sd(mean_rt, na.rm = TRUE),
+    mean_hit_rate = mean(hit_rate, na.rm = TRUE),
+    sd_hit_rate = sd(hit_rate, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    se_subj_corr = sd_subj_corr / sqrt(n),
+    se_rt = sd_rt / sqrt(n),
+    se_hit_rate = sd_hit_rate / sqrt(n)
+  )
+
+child_online_barplot <- ggplot(child_data, aes(x = group, y = scaled_rt_slope, fill = group)) +
+  stat_summary(fun = mean, geom = "bar", width = 0.6, alpha = 0.8, 
+               color = "black", linewidth = 0.5) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "gray50") +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3",
+                               "NT" = "#FCEBA0")) +
+  scale_x_discrete(labels = c("ASD" = "ASD", "TD" = "NT")) +
+  scale_y_continuous(limits = c(-0.025, 0.025)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 1) +
+  labs(
+    title = "ASD and NT Children",
+    x = "",
+    y = "Scaled Reaction Time Slope"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 10, color = "black"),
+    axis.title.y = element_text(size = 11, color = "black"),
+    axis.line = element_line(color = "black", linewidth = 0.5),
+    legend.position = "none",
+    panel.grid = element_blank()
+  )
+
+print(child_online_barplot)
+ggsave("child_online_barplot.png", child_online_barplot, width = 8, height = 6, dpi = 300)
+
+child_plot_offline <- ggplot(group_means_child, aes(x = group, y = mean_subj_corr, fill = group)) +
+  # Add individual data points first (so they appear behind the bars)
+  geom_jitter(data = child_data,  # Use your original data frame here
+              aes(x = group, y = subj_corr),
+              width = 0.15,
+              alpha = 0.4,
+              size = 2,
+              show.legend = FALSE) +
+  # Add the bars
+  geom_col(width = 0.6, alpha = 0.8, color = "black") +
+  # Add error bars
+  geom_errorbar(aes(ymin = mean_subj_corr - se_subj_corr,
+                    ymax = mean_subj_corr + se_subj_corr),
+                width = 0.2, linewidth = 1) +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3", "NT" = "#FCEBA0")) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", linewidth = 1) +
+  labs(
+    title = "Children",
+    x = "Group",
+    y = "Mean Subject Correctness",
+    fill = "Group"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10)
+  ) +
+  ylim(0, 1)
+print(child_plot_offline)
+ggsave("child_offline_barplot.png", child_plot_offline, width = 8, height = 6, dpi = 300)
+
+group_means_adult <- adult_data %>%
+  group_by(group) %>%
+  summarise(
+    mean_subj_corr = mean(subj_corr, na.rm = TRUE),
+    sd_subj_corr = sd(subj_corr, na.rm = TRUE),
+    mean_rt = mean(mean_rt, na.rm = TRUE),
+    sd_rt = sd(mean_rt, na.rm = TRUE),
+    mean_hit_rate = mean(hit_rate, na.rm = TRUE),
+    sd_hit_rate = sd(hit_rate, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    se_subj_corr = sd_subj_corr / sqrt(n),
+    se_rt = sd_rt / sqrt(n),
+    se_hit_rate = sd_hit_rate / sqrt(n)
+  )
+
+adult_online_plot <- ggplot(adult_data, aes(x = group, y = scaled_rt_slope, fill = group)) +
+  stat_summary(fun = mean, geom = "bar", width = 0.6, alpha = 0.8, 
+               color = "black", linewidth = 0.5) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "gray50") +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3",
+                               "NT" = "#FCEBA0")) +
+  scale_x_discrete(labels = c("ASD" = "ASD", "TD" = "NT")) +
+  scale_y_continuous(limits = c(-0.025, 0.025)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 1) +
+  labs(
+    title = "ASD and NT Adults",
+    x = "",
+    y = "Scaled Reaction Time Slope"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+    axis.text.x = element_text(size = 12, color = "black"),
+    axis.text.y = element_text(size = 10, color = "black"),
+    axis.title.y = element_text(size = 11, color = "black"),
+    axis.line = element_line(color = "black", linewidth = 0.5),
+    legend.position = "none",
+    panel.grid = element_blank()
+  )
+print(adult_online_plot)
+
+ggsave("adult_online_barplot.png", adult_online_plot, width = 8, height = 6, dpi = 300)
+
+adult_plot_offline <- ggplot(group_means_adult, aes(x = group, y = mean_subj_corr, fill = group)) +
+  # Add individual data points first (so they appear behind the bars)
+  geom_jitter(data = adult_data,  # Use your original data frame here
+              aes(x = group, y = subj_corr),
+              width = 0.15,
+              alpha = 0.4,
+              size = 2,
+              show.legend = FALSE) +
+  # Add the bars
+  geom_col(width = 0.6, alpha = 0.8, color = "black") +
+  # Add error bars
+  geom_errorbar(aes(ymin = mean_subj_corr - se_subj_corr,
+                    ymax = mean_subj_corr + se_subj_corr),
+                width = 0.2, linewidth = 1) +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3", "NT" = "#FCEBA0")) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", linewidth = 1) +
+  labs(
+    title = "Adults",
+    x = "Group",
+    y = "Mean Subject Correctness",
+    fill = "Group"
+  ) +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    legend.title = element_text(size = 11),
+    legend.text = element_text(size = 10)
+  ) +
+  ylim(0, 1)
+
+print(adult_plot_offline)
+ggsave("adult_barplot_offline.png", adult_plot_offline, width = 8, height = 6, dpi = 300)
+
+```
+```{r - Figure 5}
+## figure 5 script
+target_lang_adult <- adult_long %>%
+  filter(trial_type == "target") %>%
+  ggplot(aes(x = wj_fluency, y = accuracy, color = group)) +
+  geom_point(alpha = 0.8, size = 3) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.2, linewidth = 1.2) +
+  scale_color_manual(values = c("ASD" = "#CAB7E3", "NT" = "#D17F0F"),
+                     labels = c("ASD", "NT")) +
+  labs(x = "Language Skills (WJ Fluency)",
+       y = "Accuracy",
+       title = "Attended Triplets",
+       subtitle = "") +
+  coord_cartesian(ylim = c(0.2, 1)) +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "right",
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold", size = 13),
+        plot.subtitle = element_text(size = 10, color = "gray30"),
+        axis.title = element_text(face = "bold"))
+print(target_lang_adult)
+ggsave("adult_lang_att.png", target_lang_adult, width = 8, height = 6, dpi = 300)
+
+nontarget_lang_adult <- adult_long %>%
+  filter(trial_type == "nontarget") %>%
+  ggplot(aes(x = wj_fluency, y = accuracy, color = group)) +
+  geom_point(alpha = 0.8, size = 3) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.2, linewidth = 1.2) +
+  scale_color_manual(values = c("ASD" = "#CAB7E3", "NT" = "#D17F0F"),
+                     labels = c("ASD", "NT")) +
+  labs(x = "Language Skills (WJ Fluency)",
+       y = "Accuracy",
+       title = "Unattended Triplets",
+       subtitle = "") +
+  coord_cartesian(ylim = c(0.2, 1)) +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "right",
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold", size = 13),
+        plot.subtitle = element_text(size = 10, color = "gray30"),
+        axis.title = element_text(face = "bold"))
+print(nontarget_lang_adult)
+ggsave("adult_lang_unatt.png", nontarget_lang_adult, width = 8, height = 6, dpi = 300)
+
+target_lang_child <- child_long %>%
+  filter(trial_type == "target") %>%
+  ggplot(aes(x = rsr1_std, y = accuracy, color = group)) +
+  geom_point(alpha = 0.8, size = 3) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.2, linewidth = 1.2) +
+  scale_color_manual(values = c("ASD" = "#CAB7E3", "NT" = "#D17F0F"),
+                     labels = c("ASD", "NT")) +
+  labs(x = "Language Skills RSR",
+       y = "Accuracy",
+       title = "Attended Triplets",
+       subtitle = "") +
+  coord_cartesian(ylim = c(0.2, 1)) +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "right",
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold", size = 13),
+        plot.subtitle = element_text(size = 10, color = "gray30"),
+        axis.title = element_text(face = "bold"))
+print(target_lang_child)
+ggsave("child_lang_att.png", target_lang_child, width = 8, height = 6, dpi = 300)
+
+
+nontarget_lang_child <- child_long %>%
+  filter(trial_type == "nontarget") %>%
+  ggplot(aes(x = rsr1_std, y = accuracy, color = group)) +
+  geom_point(alpha = 0.8, size = 3) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.2, linewidth = 1.2) +
+  scale_color_manual(values = c("ASD" = "#CAB7E3", "NT" = "#D17F0F"),
+                     labels = c("ASD", "NT")) +
+  labs(x = "Language Skills RSR",
+       y = "Accuracy",
+       title = "Unattended Triplets",
+       subtitle = "") +
+  coord_cartesian(ylim = c(0.2, 1)) +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "right",
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold", size = 13),
+        plot.subtitle = element_text(size = 10, color = "gray30"),
+        axis.title = element_text(face = "bold"))
+print(nontarget_lang_child)
+ggsave("child_lang_unatt.png", nontarget_lang_child, width = 8, height = 6, dpi = 300)
+
+```
+```{r - Figure 6}
+p1 <- ggplot(blast_data, aes(x = rsr1_std, y = scaled_rt_slope, color = group)) +
+  geom_point(alpha = 0.6, size = 3) +
+  geom_smooth(method = "lm", se = TRUE, alpha = 0.2, linewidth = 1.2) +
+  scale_color_manual(values = c("ASD" = "#CAB7E3", "TD" = "#D17F0F"),
+                     labels = c("ASD", "NT")) +
+  labs(x = "Language Skills (RSR Standard Score)",
+       y = "RT Slope (scaled)",
+       title = "Online Learning",
+       subtitle = "b = -0.001, p = .029*") +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "right",
+        legend.title = element_blank(),
+        plot.title = element_text(face = "bold", size = 13),
+        plot.subtitle = element_text(size = 10, color = "gray30"),
+        axis.title = element_text(face = "bold"))
+print(p1)
+ggsave("child_online_lang.png", p1, width = 8, height = 6, dpi = 300)
+
+```
+
+
