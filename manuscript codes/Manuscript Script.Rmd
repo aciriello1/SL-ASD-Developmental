@@ -1,5 +1,5 @@
 ---
-title: "Manuscript Analyses - CALLS/Blast"
+title: "Manuscript Analyses - Autism Research"
 author: "Anna Ciriello"
 date: "2026-08-25"
 output: html_document:
@@ -24,7 +24,7 @@ library(stringr)
 
 # Data Loading and Cleaning
 ```{r load-data}
-all_data <- read.csv("calls_blast_sl_beh.csv")
+all_data <- read.csv("data_for_analysis.csv")
 #Use NT as reference
 all_data$group <- relevel(factor(all_data$group), ref = "NT")
 
@@ -32,16 +32,13 @@ child_data <- all_data %>%
   filter(str_detect(Age_Group, "Child"))
 adult_data <- all_data %>%
   filter(str_detect(ID, "CALLS"))
-control_data <- read.csv(here("data", "calls-ASD_t2l-NT.csv"))
+
+## control_data <- read.csv(here("data", "calls-ASD_t2l-NT.csv"))
 
 child_data <- child_data %>% mutate(group = recode(group, "TD" = "NT"))
-adult_data$group <- relevel(factor(adult_data$group), ref = "NT")
-adult_long$group <- relevel(factor(adult_long$group), ref = "NT")
-adult_long$trial_type <- relevel(factor(adult_long$trial_type), ref = "nontarget")
 
+adult_data$group <- relevel(factor(adult_data$group), ref = "NT")
 child_data$group <- relevel(factor(child_data$group), ref = "NT")
-child_long$trial_type <- relevel(factor(child_long$trial_type), ref = "nontarget")
-child_long$group <- relevel(factor(child_long$group), ref = "NT")
 
 data_long <- all_data %>%
   select(ID, group, target, nontarget, scaled_rt_slope, subj_corr, Age_Group, wj_fluency, rsr1_std, age_numeric, Gender) %>%
@@ -57,7 +54,7 @@ library(knitr)
 library(kableExtra)
 
 # Get sample sizes
-sample_info <- blast_data %>%
+sample_info <- child_data %>%
   group_by(group) %>%
   summarise(n_total = n())
 
@@ -212,7 +209,7 @@ kable(demographics_table, align = c("l", "c", "c", "c")) %>%
 ```{r - online chance children}
 
 # Calculate means by group for scaled RT slope
-slope_means_child <- blast_data %>%
+slope_means_child <- child_data %>%
   group_by(group) %>%
   summarise(
     mean_slope = mean(scaled_rt_slope, na.rm = TRUE),
@@ -228,14 +225,14 @@ print(slope_means_child)
 # Perform statistical tests
 # Independent samples t-test
 print("\nIndependent samples t-test:")
-ttest_online_child <- t.test(scaled_rt_slope ~ group, data = blast_data)
+ttest_online_child <- t.test(scaled_rt_slope ~ group, data = child_data)
 print(ttest_online_child)
 
 print("\nOne-sample t-test against zero:")
-ttest_online_child_ASD <- t.test(blast_data$scaled_rt_slope[blast_data$group == "ASD"], 
+ttest_online_child_ASD <- t.test(child_data$scaled_rt_slope[child_data$group == "ASD"], 
                                  mu = 0, alternative = "less")
 print(ttest_online_child_ASD)
-ttest_online_child_NT <- t.test(blast_data$scaled_rt_slope[blast_data$group == "NT"],
+ttest_online_child_NT <- t.test(child_data$scaled_rt_slope[child_data$group == "NT"],
                                  mu = 0, alternative = "less")
 print(ttest_online_child_NT)
 
@@ -259,15 +256,15 @@ print(slope_means_adult)
 # Perform statistical tests
 # ASD vs NT
 print("\nIndependent samples t-test:")
-ttest_result_adult <- t.test(scaled_rt_slope ~ group, data = adult_data_scaled)
+ttest_result_adult <- t.test(scaled_rt_slope ~ group, data = adult_data)
 print(ttest_result_adult)
 
 # Versus chance-level 
 print("\nOne-sample t-test against zero:")
-ttest_result_adult_ASD <- t.test(adult_data_scaled$scaled_rt_slope[adult_data_scaled$group == "ASD"],
+ttest_result_adult_ASD <- t.test(adult_data$scaled_rt_slope[adult_data$group == "ASD"],
                                  mu = 0, alternative = "less")
 print(ttest_result_adult_ASD)
-ttest_result_adult_NT <- t.test(adult_data_scaled$scaled_rt_slope[adult_data_scaled$group == "TD"], mu = 0, alternative = "less")
+ttest_result_adult_NT <- t.test(adult_data$scaled_rt_slope[adult_data$group == "NT"], mu = 0, alternative = "less")
 print(ttest_result_adult_NT)
 ```
 ```{r - age group x diagnosis}
@@ -290,11 +287,11 @@ contrast(emmeans(model_rt, ~ Age_Group * group), interaction = "pairwise")
 #Offline Learning (Figure 3C/D & Table 2B)
 ```{r - offline chance children}
 
-blast_data <- blast_data %>%
+child_data <- child_data %>%
   filter(hit_rate >= 10)
 
 # Calculate means by group for key variables
-group_means <- blast_data %>%
+group_means <- child_data %>%
   group_by(group) %>%
   summarise(
     mean_subj_corr = mean(subj_corr, na.rm = TRUE),
@@ -320,17 +317,17 @@ print("\n=== T-TEST RESULTS ===")
 
 # Subject Correctness comparison
 print("\nSubject Correctness: Group Comparison")
-subj_corr_test <- t.test(subj_corr ~ group, data = blast_data)
+subj_corr_test <- t.test(subj_corr ~ group, data = child_data)
 print(subj_corr_test)
 
 print("\nOne-sample t-test against zero:")
-ttest_result <- t.test(blast_data$subj_corr[blast_data$group == "NT"], mu = 0.5)
+ttest_result <- t.test(child_data$subj_corr[child_data$group == "NT"], mu = 0.5)
 print(ttest_result)
-ttest_result <- t.test(blast_data$subj_corr[blast_data$group == "ASD"], mu = 0.5)
+ttest_result <- t.test(child_data$subj_corr[child_data$group == "ASD"], mu = 0.5)
 print(ttest_result)
 
 # Test for each group if accuracy differs from chance (0.5)
-blast_data %>%
+child_data %>%
   group_by(group) %>%
   summarise(
     mean_acc = mean(subj_corr, na.rm = TRUE),
@@ -417,6 +414,9 @@ contrast(emmeans(model_2afc, ~ Age_Group * group), interaction = "pairwise")
 child_long <- data_long %>%
   filter(str_detect(ID, "blast|spoli"))
 
+child_long$trial_type <- relevel(factor(child_long$trial_type), ref = "nontarget")
+child_long$group <- relevel(factor(child_long$group), ref = "NT")
+
 # 1. Within ASD: target vs nontarget
 print("\n1. ASD Children: Target vs Nontarget")
 asd_child_target <- child_data %>% filter(group == "ASD") %>% pull(target)
@@ -462,6 +462,9 @@ print(summary(child_anova))
 #transform to long form
 adult_long <- data_long %>%
   filter(str_detect(ID, "CALLS"))
+
+adult_long$group <- relevel(factor(adult_long$group), ref = "NT")
+adult_long$trial_type <- relevel(factor(adult_long$trial_type), ref = "nontarget")
 
 # Calculate means and SEs by group and trial type
 adult_summary <- adult_long %>%
@@ -571,17 +574,17 @@ library(emmeans)
 # --- Diagnosis x RT Slope follow-up ---
 rt_slopes_lang <- emtrends(child_model2, ~ group, var = "scaled_rt_slope")
 test(rt_slopes_lang, null = 0)
-pairs(rt_slopes_lang)   # confirms the b=-662.64 interaction itself
+pairs(rt_slopes_lang)   
 
 # Accuracy (Attended) x Diagnosis follow-up, using the same fitted model
 acc_attended_slopes <- emtrends(child_model2, ~ group, var = "target")
 test(acc_attended_slopes, null = 0)
-pairs(acc_attended_slopes)   # confirms the b=-86.62 interaction itself
+pairs(acc_attended_slopes)   
 
 ```
 ```{r - adults}
 
-adult_model2 = lm(wj_fluency ~ target*group + nontarget*group + scaled_rt_slope*group +age_numeric +, data=adult_data)
+adult_model2 = lm(wj_fluency ~ target*group + nontarget*group + scaled_rt_slope*group + age_numeric, data=adult_data)
 summary(adult_model2)
 
 ```
@@ -613,7 +616,7 @@ child_online_barplot <- ggplot(child_data, aes(x = group, y = scaled_rt_slope, f
   stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
   geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "gray50") +
   scale_fill_manual(values = c("ASD" = "#CAB7E3",
-                               "NT" = "#FCEBA0")) +
+                               "NT" = "#D17F0F")) +
   scale_x_discrete(labels = c("ASD" = "ASD", "TD" = "NT")) +
   scale_y_continuous(limits = c(-0.025, 0.025)) +
   geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 1) +
@@ -650,7 +653,7 @@ child_plot_offline <- ggplot(group_means_child, aes(x = group, y = mean_subj_cor
   geom_errorbar(aes(ymin = mean_subj_corr - se_subj_corr,
                     ymax = mean_subj_corr + se_subj_corr),
                 width = 0.2, linewidth = 1) +
-  scale_fill_manual(values = c("ASD" = "#CAB7E3", "NT" = "#FCEBA0")) +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3", "NT" = "#D17F0F")) +
   geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", linewidth = 1) +
   labs(
     title = "Children",
@@ -693,7 +696,7 @@ adult_online_plot <- ggplot(adult_data, aes(x = group, y = scaled_rt_slope, fill
   stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
   geom_jitter(width = 0.15, alpha = 0.5, size = 2, color = "gray50") +
   scale_fill_manual(values = c("ASD" = "#CAB7E3",
-                               "NT" = "#FCEBA0")) +
+                               "NT" = "#D17F0F")) +
   scale_x_discrete(labels = c("ASD" = "ASD", "TD" = "NT")) +
   scale_y_continuous(limits = c(-0.025, 0.025)) +
   geom_hline(yintercept = 0, linetype = "dashed", color = "black", linewidth = 1) +
@@ -730,7 +733,7 @@ adult_plot_offline <- ggplot(group_means_adult, aes(x = group, y = mean_subj_cor
   geom_errorbar(aes(ymin = mean_subj_corr - se_subj_corr,
                     ymax = mean_subj_corr + se_subj_corr),
                 width = 0.2, linewidth = 1) +
-  scale_fill_manual(values = c("ASD" = "#CAB7E3", "NT" = "#FCEBA0")) +
+  scale_fill_manual(values = c("ASD" = "#CAB7E3", "NT" = "#D17F0F")) +
   geom_hline(yintercept = 0.5, linetype = "dashed", color = "black", linewidth = 1) +
   labs(
     title = "Adults",
@@ -752,7 +755,7 @@ ggsave("adult_barplot_offline.png", adult_plot_offline, width = 8, height = 6, d
 
 ```
 ```{r - Figure 5}
-## figure 5 script
+
 target_lang_adult <- adult_long %>%
   filter(trial_type == "target") %>%
   ggplot(aes(x = wj_fluency, y = accuracy, color = group)) +
@@ -840,10 +843,10 @@ ggsave("child_lang_unatt.png", nontarget_lang_child, width = 8, height = 6, dpi 
 
 ```
 ```{r - Figure 6}
-p1 <- ggplot(blast_data, aes(x = rsr1_std, y = scaled_rt_slope, color = group)) +
+child_attended_rsr <- ggplot(child_data, aes(x = rsr1_std, y = scaled_rt_slope, color = group)) +
   geom_point(alpha = 0.6, size = 3) +
   geom_smooth(method = "lm", se = TRUE, alpha = 0.2, linewidth = 1.2) +
-  scale_color_manual(values = c("ASD" = "#CAB7E3", "TD" = "#D17F0F"),
+  scale_color_manual(values = c("ASD" = "#CAB7E3", "NT" = "#D17F0F"),
                      labels = c("ASD", "NT")) +
   labs(x = "Language Skills (RSR Standard Score)",
        y = "RT Slope (scaled)",
@@ -855,8 +858,8 @@ p1 <- ggplot(blast_data, aes(x = rsr1_std, y = scaled_rt_slope, color = group)) 
         plot.title = element_text(face = "bold", size = 13),
         plot.subtitle = element_text(size = 10, color = "gray30"),
         axis.title = element_text(face = "bold"))
-print(p1)
-ggsave("child_online_lang.png", p1, width = 8, height = 6, dpi = 300)
+print(child_attended_rsr)
+ggsave("child_online_lang.png", child_attended_rsr, width = 8, height = 6, dpi = 300)
 
 ```
 
