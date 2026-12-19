@@ -11,9 +11,7 @@ output: html_document
 library(stringr)
 library(dplyr)
 
-output_path <- "/Users/ciriello.a/Blast Data/Raw SL data - CALLS"
-
-gDF <- read.csv("/Users/ciriello.a/Desktop/Behavioral Manuscript Data/SSL data/Raw SL data - CALLS/Mola_calls_ssl_raw.csv")
+gDF <- read.csv("manuscript_raw_gorilla.csv")
 
 library(data.table)
 indx <- sapply(gDF, ncol)
